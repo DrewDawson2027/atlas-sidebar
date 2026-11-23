@@ -1,0 +1,16 @@
+{
+  "name": "atlas-addon",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Projects and notes in a sidebar on every website, as a Chrome extension.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "setup:chrome": "npx @puppeteer/browsers install chrome@157.0.8103.50 --path \"$HOME/.cache/puppeteer\""
+  },
+  "devDependencies": {
+    "puppeteer-core": "25.3.0"
+  }
+}

@@ -1,0 +1,51 @@
+# Atlas
+
+> Working name. The project will be renamed before its first public release.
+
+Atlas is a Chrome extension that puts your projects and notes in a sidebar on every website.
+
+- **Projects** are Chrome tab groups. Make one from the site you are on, add tabs to it, close it, and open it again later with the same tabs.
+- **Pages** are notes that open beside the website instead of in a new tab. The same Page stays open as you move from site to site, so you can keep writing while you read.
+- **Reminders and recall.** Write "before Friday" and Atlas offers a reminder. Come back to a site you wrote about, and the sidebar shows the line you wrote.
+- **Search inside Pages.** Search finds the words you wrote, not just Page titles, and opens the Page at that line.
+- **Import from Arc.** Bring your Arc spaces and pinned tabs over as projects.
+
+Everything is stored in Chrome on your own computer. Atlas has no account, no server and no tracking, and the extension's own pages are not allowed to connect to the internet.
+
+## Install from source
+
+1. Download or clone this repository.
+2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
+3. Click **Load unpacked** and pick the `extension` folder.
+4. Press **Alt+Shift+S** on any website, or click the Atlas button in the toolbar, to show the sidebar.
+
+## Develop
+
+You need Node 22 or newer.
+
+```sh
+npm install
+npm run setup:chrome   # downloads Chrome for Testing for the browser tests
+npm test
+```
+
+The browser tests load the extension into Chrome for Testing with a throwaway profile. If Chrome for Testing is somewhere else on your machine, set `ATLAS_TEST_CHROME` to its executable.
+
+## Layout
+
+| Folder | What it holds |
+|---|---|
+| `extension/onpage` | The sidebar and the note panel that sit on every website |
+| `extension/pages` | The Page editor, storage, reminders, search and saving to a folder |
+| `extension/projects` | Projects, Welcome back after a restart, and the settings page |
+| `extension/sessions` | Import from Arc |
+| `extension/native-rail` | The index of Pages (the name is left over from an older version) |
+| `test` | Unit tests and browser tests |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Good first tasks are listed in [docs/starter-issues.md](docs/starter-issues.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

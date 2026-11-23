@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome back</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="projects-pages.css">
+</head>
+<!-- Welcome back (BLD-19, design round 4 Welcome-pick). Opens when Chrome starts again and Settings > Welcome back is
+     "Ask me each time" (or "Bring everything back" with the short summary on). Each saved project is one row: tick it to
+     bring it back as its own tab group, open the row to see its tabs and Pages, and set how it comes back next time. -->
+<body>
+<main class="welcome" aria-labelledby="title">
+  <h1 id="title">Welcome back.</h1>
+  <p class="lede" id="lede"></p>
+  <div class="wgrid" id="wgrid">
+    <div class="wmain">
+      <div class="rows" id="offer" role="list" aria-label="Projects to bring back"></div>
+      <div class="actions" id="actions" hidden>
+        <button type="button" class="big" id="restore">Restore</button>
+        <button type="button" class="link" id="pages-only" hidden>Open the Pages only</button>
+        <p class="note">Unticked projects stay saved · <a href="welcome-settings.html">Welcome back settings</a></p>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </div>
+    <!-- Restore from an earlier point: the open (or last clicked) project's saved points, newest first. -->
+    <aside class="wtime" id="time" hidden aria-labelledby="time-title">
+      <h2 id="time-title"></h2>
+      <p class="desc">Pick an earlier point if the last one isn't the one you want.</p>
+      <div class="points" id="points" role="radiogroup" aria-labelledby="time-title"></div>
+    </aside>
+  </div>
+  <section class="back" id="back" hidden>
+    <h2 id="back-title">Already back</h2>
+    <div class="rows" id="restored" role="list" aria-labelledby="back-title"></div>
+  </section>
+  <p class="empty" id="empty" hidden>Nothing is waiting to come back. Your projects are saved in the Atlas sidebar, and each one opens when you click it. <a href="welcome-settings.html">Welcome back settings</a></p>
+</main>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="welcome.js"></script>
+</body>
+</html>

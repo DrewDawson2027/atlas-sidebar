@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page</title>
+<link rel="stylesheet" href="../layouts/tokens.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<!-- An Atlas Page (reference screens 04 and 05): one page, opened by id (?id=...), with an
+     editable title, tables and other blocks. Slots the script fills and the tests read:
+       [data-slot=icon] [data-slot=title] [data-action=page-menu]
+       [data-slot=banner]  [data-slot=blocks]  [data-slot=chips]
+     data-state on <main> is ready, missing or deleted. -->
+<body data-ready="false" data-saving="false">
+<main id="page" class="page" data-state="loading">
+  <div class="content" id="content"></div>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<script type="module" src="page.js"></script>
+</body>
+</html>

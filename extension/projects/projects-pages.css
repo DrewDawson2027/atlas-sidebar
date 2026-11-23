@@ -1,0 +1,134 @@
+/* Welcome back page and Settings > Welcome back (BLD-19, design round 4: Welcome-pick and Settings-welcome).
+   Built on the shared Settings shell (connections/settings-page.css). Colours are the --ui-* theme tokens, plus the
+   nine Chrome tab-group colours, which name a project and so stay the same hue in every theme (lighter in dark). */
+:root {
+  --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --c-grey: #5f6368; --c-blue: #1a5fc8; --c-red: #c5221f; --c-yellow: #a05a00; --c-green: #137333;
+  --c-pink: #b8186b; --c-purple: #8430ce; --c-cyan: #00737a; --c-orange: #b4540a;
+}
+[data-atlas-tone="dark"] {
+  --c-grey: #9aa0a6; --c-blue: #8ab4f8; --c-red: #f28b82; --c-yellow: #fdd663; --c-green: #81c995;
+  --c-pink: #ff8bcb; --c-purple: #c58af9; --c-cyan: #78d9ec; --c-orange: #fcad70;
+}
+
+h1 { font: 500 44px/1.1 var(--serif); letter-spacing: -.01em; color: var(--ui-text); }
+.lede { margin: 10px 0 0; max-width: 600px; font-size: 14px; line-height: 21px; color: var(--ui-text2); }
+section > h2 { margin: 30px 0 0; font: 500 20px/1.25 var(--serif); color: var(--ui-text); }
+section > .desc { margin: 4px 0 12px; font-size: 13px; line-height: 18px; color: var(--ui-muted); }
+a { color: var(--ui-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--ui-muted); outline-offset: 2px; border-radius: 4px; }
+
+.bar { flex: none; width: 3px; align-self: stretch; margin: 6px 0; border-radius: 2px; background: var(--pc); }
+.pname { font: 500 21px/1.25 var(--serif); color: var(--ui-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { margin-top: 2px; font-size: 12.5px; line-height: 16px; color: var(--ui-muted); }
+.grow { flex: 1; min-width: 0; }
+
+/* ---- Welcome back page ---- */
+.welcome { max-width: 760px; margin: 0 auto; padding: 56px 32px 80px; }
+.rows { margin-top: 26px; border-top: 1px solid var(--ui-line); }
+.wrow { border-bottom: 1px solid var(--ui-line); }
+.whead { display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 8px 0; }
+.chev { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 5px; color: var(--ui-muted); flex: none; }
+.chev:hover { background: var(--ui-bg2); color: var(--ui-text); }
+.chev svg { width: 14px; height: 14px; transition: transform .12s; }
+.wrow.open .chev svg { transform: rotate(90deg); }
+.tick { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--pc); cursor: pointer; }
+.state { font-size: 12.5px; color: var(--ui-muted); white-space: nowrap; }
+.wrow .dd { flex: none; }
+.wbody { display: none; margin: 0 0 14px 66px; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: 10px; background: var(--ui-bg2); }
+.wrow.open .wbody { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+.wcol { min-width: 0; }
+.wlabel { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: var(--ui-muted); }
+.wcol .wlabel:first-child { margin-top: 0; }
+.witem { display: flex; align-items: center; gap: 8px; height: 24px; font-size: 13px; color: var(--ui-text); }
+.witem img { width: 14px; height: 14px; flex: none; border-radius: 3px; }
+.witem .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.witem.page .t { font: 14.5px/1.2 var(--serif); }
+.witem svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--ui-muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.wmore { font-size: 12px; color: var(--ui-muted); margin-top: 2px; }
+
+.actions { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 22px; }
+.actions .note { margin: 0 0 0 auto; padding: 0; border: 0; font-size: 12.5px; color: var(--ui-muted); }
+.big { height: 40px; padding: 0 20px; border-radius: 8px; font-size: 14px; font-weight: 600; background: var(--ui-text); color: var(--ui-bg); }
+.big:hover:not(:disabled) { opacity: .88; }
+.big:disabled { opacity: .4; cursor: default; }
+.link { font-size: 14px; color: var(--ui-accent); }
+.link:hover { text-decoration: underline; }
+.status { margin-top: 14px; font-size: 13px; color: var(--ui-muted); }
+.status.err { color: var(--ui-danger, #9a3412); }
+.back { margin-top: 30px; }
+.back h2 { font: 500 16px/1.3 var(--serif); color: var(--ui-text2); margin: 0 0 6px; }
+.back .whead { min-height: 50px; }
+.back .pname { font-size: 16px; }
+.empty { margin-top: 26px; font-size: 14px; line-height: 21px; color: var(--ui-text2); }
+
+/* ---- Settings > Welcome back ---- */
+.sbody { flex: 0 1 760px; }
+.choices { border-top: 1px solid var(--ui-line); }
+.choice { display: flex; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--ui-line); cursor: pointer; }
+.choice input[type="radio"] { flex: none; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--ui-text); cursor: pointer; }
+.choice b { display: block; font-size: 14px; line-height: 18px; font-weight: 600; color: var(--ui-text); }
+.choice span { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--ui-muted); }
+.sub { display: flex; align-items: center; gap: 9px; margin-top: 10px; font-size: 13px; color: var(--ui-text2); cursor: pointer; }
+.sub input { width: 15px; height: 15px; margin: 0; accent-color: var(--ui-text); cursor: pointer; }
+.sub.off { opacity: .5; cursor: default; }
+.sub.off input { cursor: default; }
+.prow { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0; border-bottom: 1px solid var(--ui-line); }
+.plist { border-top: 1px solid var(--ui-line); }
+.prow .dd { height: 30px; min-width: 170px; font-size: 13px; padding-left: 11px; }
+.prow .dd.set { font-weight: 700; }
+.tip { display: flex; gap: 10px; margin-top: 26px; padding: 14px 0; border-top: 1px solid var(--ui-line); border-bottom: 1px solid var(--ui-line); font-size: 13px; line-height: 19px; color: var(--ui-text2); }
+.tip svg { width: 16px; height: 16px; flex: none; margin-top: 2px; fill: none; stroke: var(--ui-muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tip b { color: var(--ui-text); }
+.saved { min-height: 16px; margin-top: 10px; font-size: 12px; color: var(--ui-muted); }
+
+/* Restore-from timeline (round 4 Welcome-pick, right column). */
+.welcome.timed { max-width: 1080px; }
+.wgrid { display: block; }
+.timed .wgrid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; align-items: start; }
+.wtime { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--ui-line); }
+.wtime h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 500 16px/1.3 var(--serif); color: var(--ui-text); }
+.wtime h2 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--pc); flex: none; }
+.wtime .desc { margin: 4px 0 10px; font-size: 12.5px; line-height: 18px; color: var(--ui-muted); }
+.points { position: relative; }
+.point { position: relative; display: grid; grid-template-columns: 16px 1fr; gap: 10px; padding: 8px 0 12px; cursor: pointer; }
+.point::before { content: ""; position: absolute; left: 7px; top: 22px; bottom: -8px; width: 2px; background: var(--ui-line); }
+.point:last-child::before { display: none; }
+.point input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.point .ring { width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--ui-line); background: var(--ui-bg); box-sizing: border-box; }
+.point input:checked + .ring { border-color: var(--pc); background: var(--pc); }
+.point input:focus-visible + .ring { outline: 2px solid var(--ui-muted); outline-offset: 2px; }
+.point b { display: block; font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--ui-text); }
+.point .phead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.point .pmeta { display: block; flex: none; font-size: 12px; line-height: 16px; color: var(--ui-muted); }
+.point .pnote { display: block; margin-top: 2px; font-size: 12.5px; line-height: 17px; color: var(--ui-text2); }
+
+@media (max-width: 900px) {
+  .timed .wgrid { display: block; }
+  .welcome.timed { max-width: 760px; }
+}
+@media (max-width: 640px) {
+  .welcome { padding: 32px 16px 56px; }
+  .wbody, .wrow.open .wbody { margin-left: 0; grid-template-columns: 1fr; }
+  .actions .note { margin-left: 0; }
+  /* "Always comes back" moves under the date so a long project name keeps its width. */
+  .whead:has(.state) { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+  .whead:has(.state) > :is(.chev, .tick, .bar, .more) { grid-row: 1 / span 2; }
+  .whead:has(.state) .grow { grid-column: 4; grid-row: 1; }
+  .whead:has(.state) .more { grid-column: 5; }
+  .whead:has(.state) .state { grid-column: 4; grid-row: 2; margin-top: 2px; font-size: 12px; }
+}
+
+/* Row icons and the ⋮ menu (round 4 frame). */
+.wlabel svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.state { display: inline-flex; align-items: center; gap: 5px; }
+.state svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.more { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--ui-muted); }
+.more:hover, .more[aria-expanded="true"] { background: var(--ui-bg3); color: var(--ui-text); }
+.more svg { width: 16px; height: 16px; fill: currentColor; }
+.menu { position: absolute; z-index: 10; min-width: 236px; padding: 6px; border: 1px solid var(--ui-line); border-radius: 10px; background: var(--ui-menu, var(--ui-bg)); box-shadow: var(--ui-shadow); }
+.menu button, .menu a { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 6px; font-size: 14px; color: var(--ui-text); text-align: left; text-decoration: none; }
+.menu button:hover, .menu a:hover, .menu button:focus-visible, .menu a:focus-visible { background: var(--ui-bg3); outline: none; }
+.menu svg, .menu i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.menu hr { margin: 5px 4px; border: 0; border-top: 1px solid var(--ui-line); }

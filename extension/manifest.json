@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "Atlas",
+  "short_name": "Atlas",
+  "version": "0.4.0",
+  "description": "Projects and notes in a sidebar on every website. Notes open beside the page and stay on your computer.",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "16": "icons/atlas-16.png",
+    "32": "icons/atlas-32.png",
+    "48": "icons/atlas-48.png",
+    "128": "icons/atlas-128.png"
+  },
+  "action": {
+    "default_title": "Show or hide the Atlas sidebar"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "tabGroups",
+    "alarms",
+    "notifications",
+    "favicon"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "onpage/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "onpage/sidebar.html",
+        "onpage/sidebar.css",
+        "onpage/sidebar.js",
+        "projects/projects-model.js",
+        "pages/page.html"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ],
+  "commands": {
+    "toggle-sidebar": {
+      "description": "Show or hide the Atlas sidebar",
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      }
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'"
+  }
+}

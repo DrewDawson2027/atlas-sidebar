@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome back settings</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="projects-pages.css">
+</head>
+<!-- Settings > Welcome back (BLD-19, design round 4 Settings-welcome). One rule for what happens when Chrome opens
+     again, then a per-project choice that overrides it. Saves as soon as something changes. -->
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r on" aria-current="page" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r" href="../sessions/import.html">Import from Arc</a>
+  </nav>
+  <main class="sbody" aria-labelledby="title">
+    <h1 id="title">Welcome back</h1>
+    <p class="lede">What Atlas does when Chrome opens again after it closes, crashes or restarts for an update.</p>
+
+    <section aria-labelledby="rule-title">
+      <h2 id="rule-title">When Chrome opens again</h2>
+      <p class="desc">Picking either of the last two turns the Welcome back page off.</p>
+      <div class="choices" role="radiogroup" aria-labelledby="rule-title">
+        <label class="choice">
+          <input type="radio" name="mode" value="ask">
+          <div><b>Ask me each time</b><span>The Welcome back page opens, and you tick which projects come back.</span></div>
+        </label>
+        <div class="choice">
+          <input type="radio" name="mode" value="all" id="mode-all" aria-describedby="all-desc">
+          <div>
+            <label for="mode-all"><b>Bring everything back</b></label>
+            <span id="all-desc">Every project reopens as its own tab group, in your sidebar order.</span>
+            <label class="sub" id="summary-row"><input type="checkbox" id="summary">Show a short Welcome back page afterward</label>
+          </div>
+        </div>
+        <label class="choice">
+          <input type="radio" name="mode" value="none">
+          <div><b>Bring nothing back</b><span>Projects stay saved in the sidebar, and you open each one when you need it.</span></div>
+        </label>
+      </div>
+    </section>
+
+    <section aria-labelledby="each-title">
+      <h2 id="each-title">Each project</h2>
+      <p class="desc">A project set here ignores the rule above. Drag projects in the sidebar to change their order.</p>
+      <div class="plist" id="plist"></div>
+      <p class="empty" id="pempty" hidden>No projects yet. Group some tabs in Chrome, or make a project in the Atlas sidebar, and it shows up here.</p>
+    </section>
+
+    <div class="tip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+      <p><b>If you see tabs twice after a restart,</b> Chrome is set to continue where you left off and reopens them too. Set Chrome's On startup option to Open the New Tab page and Atlas handles the rest. <a href="chrome://settings/onStartup" id="chrome-startup">Open Chrome settings</a></p>
+    </div>
+    <p class="saved" id="saved" role="status" aria-live="polite"></p>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="welcome-settings.js"></script>
+</body>
+</html>

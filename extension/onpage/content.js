@@ -1,0 +1,448 @@
+// Atlas on-page sidebar host (BLD-19). Runs in the top frame of every http/https page.
+//
+// What it changes on the site, and nothing more (Extension Presentation Boundary):
+//   1. One <atlas-sidebar> element on <html>, with a closed shadow root that holds the
+//      sidebar iframe (onpage/sidebar.html, an extension page) and a resize handle, and, while
+//      a note is open, the note iframe (pages/page.html?id=...&embed=1) right of the rail with
+//      its own resize handle. The note is written there, beside the site, in the same tab.
+//   2. A left margin on <html> the width of the sidebar plus any open note, so the page sits
+//      beside them instead of under them. The margin goes away in fullscreen and when Atlas is hidden.
+//      When the window leaves the site under SITE_MIN with the note beside it, the note floats over
+//      the site's left edge and the margin is the rail's alone (BLD-74).
+//   3. Bars pinned to the window (position:fixed, or absolute against the window, like
+//      YouTube's top bar) ignore that margin, so each one that starts left of the sidebar's
+//      edge gets a data-atlas-shift marker, and one stylesheet inside <atlas-sidebar> moves
+//      them right by the sidebar width. Full-width bars keep their right edge.
+//   4. Content sized to the window (width:100vw) can't shrink with the margin, so it runs past
+//      the right edge by the sidebar width. Only when such elements are the whole reason the page
+//      scrolls sideways, the same stylesheet clips sideways overflow on <body> (BLD-61). A page
+//      with its own wide content still scrolls sideways, and the rule loses to any body rule of the site's.
+// It never reads, edits or restyles the site's own content. Everything the sidebar shows
+// lives inside the iframe, which the site cannot see into.
+//
+// Width, fold and show/hide come from chrome.storage.local['atlas.sidebar'], written by
+// the service worker. The resize handle is the only thing here that writes: it sends
+// atlas.sidebar.set { width } when a drag ends.
+(() => {
+  if (window.top !== window || globalThis.__atlasOnPageSidebar) return;
+  globalThis.__atlasOnPageSidebar = true;
+  const type = document.contentType || 'text/html';
+  if (!/html/i.test(type)) return; // JSON, images and plain text get no sidebar
+
+  const KEY = 'atlas.sidebar';
+  const MIN = 200;
+  const MAX = 480;
+  const DEFAULT = 300;
+  const STRIP = 52;
+  // The note panel: a Page written beside the site, between the rail and the site (Drew, 2026-11-20).
+  const NOTE_MIN = 300;
+  const NOTE_MAX = 720;
+  const NOTE_DEFAULT = 400;
+  // Below this many pixels left for the site, an open note floats over the site's left edge
+  // instead of pushing it: sites pick their layout from the whole window's width, so a site
+  // squeezed far below it wraps and overlaps (BLD-74). The rail itself always pushes.
+  const SITE_MIN = 1000;
+
+  let host = null;
+  let frame = null;
+  let handle = null;
+  let noteFrame = null;
+  let noteGrip = null;
+  let shownNote = null; // the page id the note frame holds now
+  let current = null;
+  let applied = -1;
+  let dragging = false;
+  let saved = null; // the page's own inline margin-left, put back when Atlas steps aside
+  let shiftCss = null; // <style> in <atlas-sidebar>'s light DOM: applies to the page, adds no other node
+  let clipped = false; // body's sideways overflow is clipped because 100vw content runs under the sidebar
+  let lastWide = -1; // the scroll width last found to be the page's own, so it is not measured again
+  const SHIFT = 'data-atlas-shift';
+  const SHIFT_LEFT = 'data-atlas-left';
+  const EDGE = 24; // px: how far from the left edge a panel can sit and still count as pinned to it
+
+  function normalize(value) {
+    const width = Number.isFinite(value?.width) ? Math.round(Math.max(MIN, Math.min(MAX, value.width))) : DEFAULT;
+    const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
+    const note = typeof value?.note === 'string' && value.note ? value.note : null;
+    return { shown: value?.shown !== false, folded: value?.folded === true, width, note, noteWidth };
+  }
+  const rail = s => (s.folded ? STRIP : s.width);
+  const floats = s => Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < SITE_MIN;
+  const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
+
+  function build() {
+    host = document.createElement('atlas-sidebar');
+    host.style.cssText = 'all:initial !important;position:fixed !important;top:0 !important;left:0 !important;bottom:0 !important;'
+      + 'height:100vh !important;z-index:2147483647 !important;display:block !important;';
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = `
+      :host { all: initial; }
+      [hidden] { display: none !important; } /* the iframe rule below sets display, which would beat the hidden attribute */
+      iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; color-scheme: light dark; background: transparent; }
+      iframe.note { background: Canvas; border-right: 1px solid rgba(127, 127, 127, .28); box-sizing: border-box; }
+      iframe.note.floating { box-shadow: 10px 0 28px rgba(0, 0, 0, .16), 2px 0 6px rgba(0, 0, 0, .08); }
+      .grip { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
+      .grip:hover, .grip.on { background: rgba(29, 79, 145, .35); }
+      .shield { position: absolute; inset: 0; display: none; cursor: col-resize; }
+      .grip.on ~ .shield { display: block; }`;
+    frame = document.createElement('iframe');
+    frame.src = chrome.runtime.getURL('onpage/sidebar.html');
+    frame.title = 'Atlas sidebar';
+    frame.setAttribute('allowtransparency', 'true');
+    handle = document.createElement('div');
+    handle.className = 'grip';
+    handle.title = 'Drag to resize';
+    noteFrame = document.createElement('iframe');
+    noteFrame.className = 'note';
+    noteFrame.title = 'Atlas note';
+    noteFrame.hidden = true;
+    noteGrip = document.createElement('div');
+    noteGrip.className = 'grip';
+    noteGrip.title = 'Drag to resize the note';
+    noteGrip.hidden = true;
+    const shield = document.createElement('div');
+    shield.className = 'shield';
+    root.append(style, frame, noteFrame, handle, noteGrip, shield);
+    shiftCss = document.createElement('style');
+    host.append(shiftCss);
+    wireResize(handle, 'width', MIN, MAX, DEFAULT);
+    wireResize(noteGrip, 'noteWidth', NOTE_MIN, NOTE_MAX, NOTE_DEFAULT);
+  }
+
+  // Places the rail, the note and their grips inside <atlas-sidebar>, and loads the note's page
+  // only when the page id changes, so a resize never reloads what is being typed.
+  function layout(s) {
+    const r = rail(s);
+    frame.style.width = `${r}px`;
+    handle.style.left = `${r - 3}px`;
+    handle.hidden = s.folded;
+    const open = Boolean(s.note);
+    host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');
+    noteFrame.classList.toggle('floating', floats(s));
+    noteFrame.hidden = !open;
+    noteGrip.hidden = !open;
+    if (open) {
+      noteFrame.style.left = `${r}px`;
+      noteFrame.style.width = `${s.noteWidth}px`;
+      noteGrip.style.left = `${r + s.noteWidth - 3}px`;
+    }
+    if (s.note === shownNote) return;
+    shownNote = s.note;
+    if (open) noteFrame.src = chrome.runtime.getURL(`pages/page.html?id=${encodeURIComponent(s.note)}&embed=1`);
+    else noteFrame.removeAttribute('src');
+  }
+
+  // --- Pinned bars --------------------------------------------------------------------
+  // A fixed element is placed against the window, and an absolute one with no positioned
+  // ancestor against the initial containing block, which is window-sized too; html's margin
+  // moves neither. "span" bars reach both window edges: they get left = sidebar width and
+  // keep right:0. "move" elements start left of the sidebar's edge without spanning: their
+  // own left (kept in data-atlas-left) plus the sidebar width. Moving by left, not
+  // transform, keeps fixed children of a moved element pinned to the window.
+  function pinned(el, s) {
+    if (s.position === 'fixed') return fixedToWindow(el);
+    if (s.position !== 'absolute' || el.offsetParent !== document.body) return false;
+    return getComputedStyle(document.body).position === 'static' && getComputedStyle(document.documentElement).position === 'static';
+  }
+
+  // A transform, filter, perspective or containment on an ancestor makes that ancestor the box a fixed
+  // child is placed in, so the child moves with it and needs no shift of its own.
+  function fixedToWindow(el) {
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (s.transform !== 'none' || s.translate !== 'none' || s.rotate !== 'none' || s.scale !== 'none'
+        || s.perspective !== 'none' || s.filter !== 'none' || s.backdropFilter !== 'none'
+        || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange)
+        || /paint|layout|strict|content/.test(s.contain) || (s.containerType && s.containerType !== 'normal')) return false;
+    }
+    return true;
+  }
+
+  // A pinned bar can be hidden when the page first loads and shown later by an attribute Atlas does not
+  // watch (YouTube's mini guide appears when the app element gains an attribute of its own). Chrome
+  // reports the first size change of an observed element, so each one found undrawn is checked again
+  // the moment it gets a size, then let go.
+  // Watched elements are kept in a set so removed ones and a hidden sidebar can let them go: a hidden
+  // element taken off the page gets no further size change, so the callback alone would never release it.
+  const watching = new Set();
+  const release = el => { watching.delete(el); undrawn.unobserve(el); };
+  const undrawn = new ResizeObserver(entries => {
+    let any = false;
+    for (const { target, contentRect } of entries) {
+      const empty = !contentRect.width && !contentRect.height;
+      if (empty && !target.getClientRects().length) { if (!target.isConnected) release(target); continue; } // still hidden: keep watching
+      release(target);
+      if (empty) continue; // shown but has no size of its own: nothing to move
+      if (applied > 0 && target.isConnected) { mark(target); any = true; }
+    }
+    if (any) fit();
+  });
+
+  function mark(el) {
+    if (el === host || el.hasAttribute(SHIFT)) return;
+    const s = getComputedStyle(el);
+    if (s.position !== 'fixed' && s.position !== 'absolute') return;
+    if (!pinned(el, s)) return;
+    const left = parseFloat(s.left);
+    if (!Number.isFinite(left)) return; // placed from the right edge, so it never starts under the sidebar
+    const r = el.getBoundingClientRect(); // where it is drawn, transforms included
+    if (!r.width && !r.height) { watching.add(el); undrawn.observe(el); return; } // not drawn yet; marked once it shows
+    if (r.left >= applied) return;
+    const wide = document.documentElement.clientWidth;
+    if (r.left <= 1 && r.right >= wide - 2) { el.setAttribute(SHIFT, 'span'); return; }
+    // A menu, tooltip or popover that a script placed next to its button (inline left or transform
+    // worked out from the button's position on screen) already sits where the page wants it, so
+    // it is left alone. A panel pinned near the page's left edge is moved over.
+    const tx = s.transform === 'none' ? 0 : new DOMMatrixReadOnly(s.transform).m41;
+    const scripted = el.style.left || el.style.transform || el.style.translate || el.style.inset || el.style.insetInlineStart;
+    if (scripted && left + tx > EDGE) return;
+    el.setAttribute(SHIFT_LEFT, `${left}px`);
+    el.setAttribute(SHIFT, 'move');
+  }
+
+  // A width change re-marks from scratch: with the markers off every element is measured where the
+  // page drew it, so one moved under a wider sidebar is let go once the sidebar no longer covers it (BLD-62).
+  function remark() {
+    for (const el of document.querySelectorAll(`[${SHIFT}]`)) { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); }
+    if (document.body) scan(document.body);
+  }
+
+  function scan(root) {
+    if (applied <= 0 || !root || root.nodeType !== 1) return;
+    mark(root);
+    for (const el of root.querySelectorAll('*')) mark(el);
+  }
+
+  // A marked element whose class or style changed (a header that docks back into the page, a popup
+  // moved to another button) loses its marker, and scan() marks it again if it still needs one.
+  function recheck(el) {
+    if (!el.hasAttribute(SHIFT)) return;
+    el.removeAttribute(SHIFT);
+    el.removeAttribute(SHIFT_LEFT);
+  }
+
+  function shiftRules(px) {
+    if (!shiftCss) return;
+    shiftCss.textContent = px > 0
+      ? `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;max-width:none !important}`
+        + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px) !important}`
+        // :where() keeps it at zero specificity, so a site's own body overflow (a modal's scroll lock) wins.
+        + (clipped ? ':where(body){overflow-x:clip}' : '')
+      : '';
+  }
+
+  // Does the page scroll sideways only because something as wide as the window sits beside the
+  // sidebar? Then body's overflow-x:clip (which Chrome hands to the window, as it does any body
+  // overflow) takes the sideways scroll away and cuts only the part of that element past the edge.
+  // Anything else running past the edge (a page with a minimum width, a wide table) is the page's
+  // own, so the page keeps scrolling as it does today. While clipped, a page change re-checks the
+  // elements at most twice a second; the full check lifts the clip to measure the overflow again and
+  // runs when the sidebar or the window changes size.
+  let checked = 0;
+  function onlyWideRunners() {
+    const edge = document.documentElement.clientWidth + 1 - window.scrollX; // page coordinates
+    // Sized to the window: as wide as the view, scrollbar or not. Wider ones (a 2400px table) are the page's own.
+    const lo = document.documentElement.clientWidth - 1;
+    const hi = window.innerWidth + 1;
+    const runs = [];
+    const inside = new Map(); // element → already clipped by an ancestor that ends inside the edge
+    const clippedInside = el => {
+      const chain = [];
+      let hit = false;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (inside.has(a)) { hit = inside.get(a); break; }
+        chain.push(a);
+        if (getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right <= edge) { hit = true; break; }
+      }
+      for (const a of chain) inside.set(a, hit);
+      return hit;
+    };
+    for (const el of document.body.querySelectorAll('*')) { // document order: ancestors first
+      if (el.hasAttribute(SHIFT)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.right <= edge || r.width === 0) continue;
+      // Window-sized: the part past the edge is the margin's doing. Anything narrower past the edge,
+      // a runner's own button included, is real content the clip would cut off, so the page keeps scrolling.
+      if (r.width >= lo && r.width <= hi) { runs.push(el); continue; }
+      if (getComputedStyle(el).position === 'fixed' || clippedInside(el)) continue;
+      return false;
+    }
+    return runs.length > 0;
+  }
+  function fit(full = false) {
+    const html = document.documentElement;
+    let need = false;
+    if (applied > 0 && document.body) {
+      if (clipped && !full) {
+        const now = performance.now();
+        if (now - checked < 500) return;
+        checked = now;
+        need = onlyWideRunners();
+      } else {
+        if (clipped) { clipped = false; shiftRules(applied); }
+        const over = html.scrollWidth - html.clientWidth;
+        if (over > 0 && over <= applied + 24 && (full || html.scrollWidth !== lastWide)) {
+          need = onlyWideRunners();
+          if (!need) lastWide = html.scrollWidth;
+        }
+      }
+    }
+    if (need === clipped) return;
+    clipped = need;
+    checked = performance.now();
+    shiftRules(applied);
+  }
+
+  // Added elements are checked on the next frame. A class or style change re-checks the element's whole
+  // subtree (a class on a wrapper can turn a header fixed), so those run at most every 200ms: a page
+  // animating a wrapper's style every frame costs five passes a second, not sixty. A root inside
+  // another pending root is covered by that root's pass.
+  const pending = new Set();
+  const changed = new Set();
+  let queued = false;
+  let lastChanged = 0;
+  let later = 0;
+  const outermost = set => [...set].filter(el => {
+    if (!el.isConnected) return false;
+    for (let a = el.parentElement; a; a = a.parentElement) if (set.has(a)) return false;
+    return true;
+  });
+  function flush() {
+    queued = false;
+    if (applied <= 0) { pending.clear(); changed.clear(); return; }
+    const now = performance.now();
+    const roots = new Set(pending);
+    pending.clear();
+    if (changed.size) {
+      if (now - lastChanged >= 200) {
+        lastChanged = now;
+        for (const el of changed) { roots.add(el); if (el.isConnected) recheck(el); }
+        changed.clear();
+      } else if (!later) {
+        later = setTimeout(() => { later = 0; if (!queued) { queued = true; requestAnimationFrame(flush); } }, 200 - (now - lastChanged));
+      }
+    }
+    if (!roots.size) return;
+    for (const el of outermost(roots)) scan(el);
+    fit();
+  }
+  const watcher = new MutationObserver(records => {
+    let removed = false;
+    for (const r of records) {
+      if (r.type === 'childList') {
+        if (r.target === document.documentElement && host && !host.isConnected && applied > 0) { applied = -1; apply(current); }
+        for (const n of r.addedNodes) if (n.nodeType === 1 && n !== host) pending.add(n);
+        if (r.removedNodes.length) removed = true;
+      } else if (r.target !== document.documentElement && r.target !== host) changed.add(r.target);
+    }
+    if (removed && watching.size) for (const el of watching) if (!el.isConnected) release(el);
+    if ((pending.size || changed.size) && !queued) { queued = true; requestAnimationFrame(flush); }
+  });
+
+  function attach() {
+    if (!host) build();
+    if (!host.isConnected) document.documentElement.append(host);
+  }
+
+  function setMargin(px) {
+    const html = document.documentElement;
+    if (px > 0) {
+      if (saved === null) saved = { value: html.style.getPropertyValue('margin-left'), priority: html.style.getPropertyPriority('margin-left') };
+      html.style.setProperty('margin-left', `${px}px`, 'important');
+    } else if (saved !== null) {
+      if (saved.value) html.style.setProperty('margin-left', saved.value, saved.priority);
+      else html.style.removeProperty('margin-left');
+      saved = null;
+    }
+  }
+
+  function apply(s) {
+    if (!s) return;
+    current = s;
+    const px = space(s);
+    if (px > 0 && host?.isConnected) layout(s);
+    if (px === applied && (px === 0 || host?.isConnected)) return;
+    applied = px;
+    if (px === 0) {
+      if (host) host.style.setProperty('display', 'none', 'important');
+      clipped = false;
+      lastWide = -1;
+      setMargin(0);
+      shiftRules(0);
+      undrawn.disconnect(); // reopening rescans and watches again
+      watching.clear();
+      // Hidden: take the markers off too, so the page is left exactly as it was.
+      for (const el of document.querySelectorAll(`[${SHIFT}]`)) { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); }
+      return;
+    }
+    attach();
+    host.style.setProperty('display', 'block', 'important');
+    layout(s);
+    setMargin(px);
+    // Mark against the unshifted layout first, then turn the rules on. A resize drag scans once, when it ends.
+    if (!dragging) remark();
+    lastWide = -1;
+    shiftRules(px);
+    if (!dragging) fit(true);
+  }
+
+  // One drag handler for both grips: the rail's right edge sets width, the note's sets noteWidth.
+  function wireResize(grip, key, min, max, fallback) {
+    let startX = 0;
+    let startW = 0;
+    let size = 0;
+    grip.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !current || (key === 'width' && current.folded) || (key === 'noteWidth' && !current.note)) return;
+      event.preventDefault();
+      dragging = true;
+      startX = event.clientX;
+      startW = current[key];
+      size = startW;
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add('on');
+    });
+    grip.addEventListener('pointermove', event => {
+      if (!dragging) return;
+      size = Math.round(Math.max(min, Math.min(max, startW + event.clientX - startX)));
+      apply({ ...current, [key]: size });
+    });
+    const end = event => {
+      if (!dragging) return;
+      dragging = false;
+      grip.classList.remove('on');
+      try { grip.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+      remark();
+      fit(true);
+      let saved = Promise.resolve();
+      if (size !== startW) saved = chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', [key]: size }).catch(() => {});
+      // A change made elsewhere during the drag (the shortcut, another tab) was skipped above: catch up now.
+      saved.then(() => chrome.storage.local.get(KEY))
+        .then(r => { if (!dragging) apply(normalize(r?.[KEY])); }).catch(() => {});
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', () => {
+      apply({ ...current, [key]: fallback });
+      chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', [key]: fallback }).catch(() => {});
+    });
+  }
+
+  chrome.storage.local.get(KEY).then(r => apply(normalize(r?.[KEY]))).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[KEY] && !dragging) apply(normalize(changes[KEY].newValue));
+  });
+  document.addEventListener('fullscreenchange', () => { applied = -1; apply(current); });
+  // A clipped window can still be moved sideways by a script or a focused field; put it back.
+  window.addEventListener('scroll', () => { if (clipped && window.scrollX !== 0) window.scrollTo(0, window.scrollY); }, { passive: true });
+  let resizeQueued = false;
+  window.addEventListener('resize', () => {
+    if (resizeQueued || applied <= 0) return;
+    resizeQueued = true;
+    // The window may now be too narrow for the note beside the site, or wide enough again.
+    requestAnimationFrame(() => { resizeQueued = false; if (current) apply(current); fit(true); });
+  });
+  // Watches for new or restyled elements that end up pinned under the sidebar, and puts the
+  // sidebar back if a single-page site rebuilds <html>'s children.
+  watcher.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+})();

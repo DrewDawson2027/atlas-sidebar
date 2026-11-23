@@ -1,0 +1,124 @@
+/* Settings shell shared by every Settings page (references 17, 20, 21, 31, 32). A nav on the left, one column on the
+   right, flat rows with one hairline under each, small outlined buttons. The accent fills only a switch that is on;
+   the selected nav row and segment use the neutral pill, focus rings are neutral, and the primary button is the
+   high-contrast text colour (tokens.css: primary CTAs are neutral). Numbers are from atlas-ui-reference-2026-10-06/src/ref.css (.settings, .snav, .set,
+   .tog, .btn.sm, .seg, .k). Colours come only from the --ui-* theme tokens, so Eclipse Light, All Black, Sand and
+   custom themes all work. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  /* The filled part of a switch that is on: ref.css --accent-fill (a notch deeper than the accent in All Black and Slate, the chosen accent in a custom theme). */
+  --sw-on: var(--ui-accent-fill, var(--ui-accent));
+  font: 13px/16px var(--font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  color: var(--ui-text); background: var(--ui-bg); -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Shell: nav on the left (220px), one left-aligned column on the right (760px with its padding). */
+.settings { display: flex; min-height: 100%; }
+.snav { position: sticky; top: 0; align-self: flex-start; height: 100vh; width: 220px; flex: none; padding: 24px 12px; border-right: 1px solid var(--ui-line); }
+.snav .r { display: block; padding: 7px 10px; border-radius: 6px; font-size: 13px; line-height: 16px; color: var(--ui-text2); text-decoration: none; }
+.snav a.r:hover { background: var(--ui-bg2); color: var(--ui-text); }
+.snav .r.on { background: var(--ui-pill); color: var(--ui-text); font-weight: 600; }
+.snav a.r:focus-visible { outline: 2px solid var(--ui-muted); outline-offset: -2px; }
+/* A row that opens Chrome's own settings page (Privacy, About) ends in a small arrow leaving a box, so it reads as a link out of Atlas. */
+.snav a.r[data-chrome] { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.snav a.r[data-chrome]::after {
+  content: ""; flex: none; width: 11px; height: 11px; background-color: var(--ui-muted2);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 2.5H3.2A.7.7 0 0 0 2.5 3.2v5.6c0 .4.3.7.7.7h5.6c.4 0 .7-.3.7-.7V7M7 2.5h2.5V5M9.5 2.5 5.5 6.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 2.5H3.2A.7.7 0 0 0 2.5 3.2v5.6c0 .4.3.7.7.7h5.6c.4 0 .7-.3.7-.7V7M7 2.5h2.5V5M9.5 2.5 5.5 6.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.snav a.r[data-chrome]:hover::after { background-color: var(--ui-text2); }
+.sbody { flex: 0 1 760px; min-width: 0; margin: 0; padding: 28px 36px 64px; }
+/* A narrow window: the nav becomes a wrapping row above the page instead of a 220px column beside it. */
+@media (max-width: 720px) {
+  .settings { flex-direction: column; }
+  .snav { position: static; height: auto; width: auto; display: flex; flex-wrap: wrap; gap: 2px; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--ui-line); }
+  .sbody { flex: none; padding: 20px 16px 48px; }
+}
+h2 { font-size: 20px; line-height: 24px; font-weight: 700; color: var(--ui-text); margin-bottom: 14px; }
+h2 ~ h2 { margin-top: 34px; }
+.lede { margin: 0 0 2px; color: var(--ui-muted); font-size: 12.5px; line-height: 16px; }
+h2 + .lede { margin-top: -8px; }
+.tabs { margin-top: 0; }
+
+/* Section label: small caps over the group it names. */
+h3, .gh { margin: 22px 0 4px 0; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ui-muted); }
+h2 + h3, h2 + .gh, h2 + .lede + h3, .tabs + section > h3:first-child { margin-top: 12px; }
+/* A card is a stack of rows, a hairline under each one. */
+.card, .list { border: 0; }
+.list:empty, .list:has(> .hint:only-child:empty) { display: none; }
+.card > *, .list > * { position: relative; border-bottom: 1px solid var(--ui-line); }
+.card.pad { padding: 0; }
+
+/* A row: label on the left, control on the right. */
+.set { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+.set .l { min-width: 0; }
+.set .l b, .item .l b { display: block; font-size: 13px; line-height: 16px; font-weight: 700; color: var(--ui-text); }
+.set .l span, .item .l span { display: block; margin-top: 0; font-size: 12px; line-height: 16px; color: var(--ui-muted); overflow-wrap: anywhere; }
+.foot { margin: 14px 0 0; font-size: 12px; line-height: 16px; color: var(--ui-muted); }
+.foot[hidden] { display: none; }
+.hint { color: var(--ui-muted); font-size: 11.5px; line-height: 16px; margin: 6px 0 0; }
+.card > .hint, .list > .hint { margin: 0; padding: 12px 0; }
+
+/* Buttons: a small outlined button (24px), the way ref.css draws .btn.sm. The one filled button is .pri. */
+.btn {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  height: 24px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--ui-line2); background: var(--ui-bg); color: var(--ui-text);
+  font: inherit; font-size: 11.5px; line-height: 16px; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: var(--ui-bg2); }
+.btn svg { width: 12px; height: 12px; flex: none; color: var(--ui-muted); }
+.btn.danger { color: var(--ui-text); }
+.btn.pri { background: var(--ui-text); border-color: var(--ui-text); color: var(--ui-bg); }
+.btn.pri:hover:not(:disabled) { background: var(--ui-text); opacity: .88; }
+.btn:disabled { cursor: default; opacity: .5; background: var(--ui-bg); }
+.btn.pri:disabled { background: var(--ui-text); border-color: var(--ui-text); color: var(--ui-bg); opacity: .4; }
+.btn:focus-visible, .sw:focus-visible, .x:focus-visible, .field:focus-visible, .dd:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ui-muted); outline-offset: 2px; }
+/* The segment clips its children, so its focus ring sits inside the button. */
+.seg button:focus-visible { outline-offset: -2px; }
+
+/* Menu button (a native select drawn as a small outlined button with a caret after the words). */
+.dd {
+  appearance: none; -webkit-appearance: none; height: 24px; max-width: 100%; padding: 0 20px 0 9px; border-radius: 7px; border: 1px solid var(--ui-line2);
+  background: var(--ui-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='5' viewBox='0 0 7 5'%3E%3Cpath d='M0.5 0.8h6L3.5 4.4z' fill='%238a8a92'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color: var(--ui-text); font: inherit; font-size: 11.5px; line-height: 16px; font-weight: 600; cursor: pointer;
+}
+.dd:hover { background-color: var(--ui-bg2); }
+.dd:disabled { opacity: .5; cursor: default; }
+
+/* Switch: grey track, accent when on, white knob. */
+.sw { flex: none; position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--ui-muted2); cursor: pointer; padding: 0; border: 0; transition: background .12s; }
+.sw .tog { position: absolute; inset: 0; background: transparent; width: auto; height: auto; }
+.sw .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; }
+.sw[aria-checked="true"] { background: var(--sw-on); }
+.sw[aria-checked="true"] .tog::after { left: 18px; }
+/* Half on (Memory when its two flags disagree): the knob sits in the middle on a paler fill. */
+.sw[aria-checked="mixed"] { background: color-mix(in srgb, var(--sw-on) 55%, var(--ui-muted2)); }
+.sw[aria-checked="mixed"] .tog::after { left: 10px; }
+.sw:disabled { cursor: default; opacity: .5; }
+
+/* Segmented control: a 1px outline, the chosen option on the neutral pill fill. */
+.seg { display: inline-flex; border: 1px solid var(--ui-line2); border-radius: 8px; overflow: hidden; font-size: 12px; }
+.seg button { height: 24px; padding: 0 10px; border-radius: 0; color: var(--ui-muted); font-size: 12px; line-height: 16px; font-weight: 400; }
+.seg button:hover { color: var(--ui-text); }
+.seg button[aria-selected="true"], .seg button[aria-checked="true"] { background: var(--ui-pill); color: var(--ui-text); font-weight: 600; }
+#f-signin { flex-wrap: wrap; }
+
+/* Fields. */
+.row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.grow { flex: 1; min-width: 0; }
+.field { height: 30px; padding: 0 10px; border: 1px solid var(--ui-line2); border-radius: 8px; background: var(--ui-bg); color: var(--ui-text); font: inherit; font-size: 12.5px; width: 100%; }
+.field::placeholder { color: var(--ui-muted); }
+textarea.field { height: auto; padding: 8px 12px; resize: vertical; }
+.mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
+pre.mono { white-space: pre-wrap; padding: 12px 16px; border-radius: 12px; background: var(--ui-bg2); border: 1px solid var(--ui-line); margin: 8px 0 0; color: var(--ui-text2); }
+pre.mono[hidden] { display: none; }
+
+/* Banner: one quiet line and, when there is something to do, one action. Never a red block. */
+.note { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; margin: 12px 0 0; border-bottom: 1px solid var(--ui-line); font-size: 12.5px; line-height: 16px; color: var(--ui-text2); }
+.note[hidden] { display: none; }
+.hint:empty { display: none; }
+.card + .list { margin-top: 0; }

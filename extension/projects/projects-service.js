@@ -1,0 +1,634 @@
+// Atlas projects, service-worker side (BLD-19). background.js calls initProjectsBackground() once.
+//
+// What it owns:
+//   - the saved projects (chrome.storage.local 'atlas.projects'), changed only under one lock;
+//   - the live map of Chrome tab group id -> project id (chrome.storage.session), rebuilt by
+//     mirroring Chrome's tab groups into the model a moment after any tab or group change;
+//   - the messages the on-page sidebar, the Welcome back page, the projects Home and the
+//     settings page send ('atlas.projects.*', 'atlas.welcome.*', 'atlas.sidebar.*');
+//   - Welcome back at startup: bring back the projects the setting says, offer the rest;
+//   - the toolbar button and Alt+Shift+S, which show or hide the sidebar.
+//
+// Every message must come from this extension. Sidebar layout changes ('atlas.sidebar.set') may
+// also come from Atlas's own content script on a website, which can only send a width, a fold
+// or a shown flag. Everything else must come from one of Atlas's own pages.
+import * as M from './projects-model.js';
+import * as Pages from '../pages/pages-store.js';
+import { appendNote } from '../pages/pages-model.js';
+import { SESSION_KEY as AGENT_TABS_KEY } from '../agent-tabs/agent-tabs-model.js';
+
+export const LOCK = 'atlas.projects.write';
+export const PENDING_KEY = 'atlas.welcome.pending'; // chrome.storage.session: { offer: [ids], restored: [ids], at }
+export const WELCOME_PATH = 'projects/welcome.html';
+export const NEWTAB_PATH = 'newtab.html';
+export const SYNC_DELAY_MS = 400;
+// When Chrome was last seen running, for Welcome back's "Chrome closed at 11:42 AM today".
+// A service worker hears nothing when Chrome quits, so a one-minute alarm and every sync
+// write { at, boot, prev } here; boot is a random id kept in chrome.storage.session, which
+// Chrome empties on each start, so a new boot moves the old `at` into `prev`.
+export const SEEN_KEY = 'atlas.projects.seen';
+export const BOOT_KEY = 'atlas.projects.boot';
+export const SEEN_ALARM = 'atlas.projects.seen';
+
+const PAGE_MESSAGES = new Set([
+  'atlas.projects.state', 'atlas.projects.open', 'atlas.projects.create', 'atlas.projects.update',
+  'atlas.projects.move', 'atlas.projects.setRestore', 'atlas.projects.remove', 'atlas.projects.close',
+  'atlas.projects.activateTab', 'atlas.projects.closeTab', 'atlas.projects.addTab', 'atlas.projects.newPage',
+  'atlas.projects.openPage', 'atlas.projects.quickNote', 'atlas.projects.restoreMany', 'atlas.projects.importArc',
+  'atlas.welcome.get', 'atlas.welcome.set', 'atlas.welcome.pending', 'atlas.welcome.dismiss',
+  'atlas.sidebar.set',
+]);
+
+class Refusal extends Error {}
+const refuse = message => { throw new Refusal(message); };
+
+function makeChain(locks) {
+  let fallback = Promise.resolve();
+  return task => {
+    if (locks && typeof locks.request === 'function') return locks.request(LOCK, { mode: 'exclusive' }, () => task());
+    const run = fallback.then(() => task());
+    fallback = run.catch(() => {});
+    return run;
+  };
+}
+
+export function createProjectsService({
+  api = globalThis.chrome,
+  locks = globalThis.navigator?.locks,
+  now = () => Date.now(),
+  makeId = M.makeId,
+  delayMs = SYNC_DELAY_MS,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = id => clearTimeout(id),
+} = {}) {
+  const withLock = makeChain(locks);
+  const local = api.storage.local;
+  const session = api.storage.session || api.storage.local;
+  const newTabPage = () => api.runtime.getURL(NEWTAB_PATH);
+  const extensionOrigin = () => api.runtime.getURL('');
+  let timer = null;
+  let paused = 0; // while Atlas itself opens or closes a project, mirroring waits
+
+  async function readModel() {
+    return M.normalize((await local.get(M.STORAGE_KEY))[M.STORAGE_KEY]);
+  }
+  async function readLive() {
+    const raw = (await session.get(M.LIVE_KEY))[M.LIVE_KEY];
+    const live = {};
+    if (raw && typeof raw === 'object') for (const [gid, pid] of Object.entries(raw)) if (/^\d+$/.test(gid) && typeof pid === 'string') live[gid] = pid;
+    return live;
+  }
+  async function writeLive(live) {
+    await session.set({ [M.LIVE_KEY]: live });
+  }
+
+  // Change the saved model under the lock. op(model, live) returns { model?, live?, result? }.
+  function transact(op) {
+    return withLock(() => change(op));
+  }
+  async function change(op) { // only ever called while holding the lock
+    const model = await readModel();
+    const live = await readLive();
+    const out = (await op(model, live)) || {};
+    if (out.model && JSON.stringify(out.model) !== JSON.stringify(model)) await local.set({ [M.STORAGE_KEY]: out.model });
+    if (out.live && JSON.stringify(out.live) !== JSON.stringify(live)) await writeLive(out.live);
+    return out.result;
+  }
+
+  // What Chrome has open right now, limited to normal, non-incognito windows.
+  async function snapshot() {
+    const windows = await api.windows.getAll({ windowTypes: ['normal'] });
+    const normal = new Set(windows.filter(w => !w.incognito).map(w => w.id));
+    const groups = (await api.tabGroups.query({})).filter(g => normal.has(g.windowId));
+    const tabs = (await api.tabs.query({})).filter(t => normal.has(t.windowId));
+    return { windows, groups, tabs, skip: await agentGroupIds() };
+  }
+  // Groups the background-chat feature made for its chats (agent-tabs persists them per window).
+  async function agentGroupIds() {
+    try {
+      const table = (await session.get(AGENT_TABS_KEY))[AGENT_TABS_KEY];
+      return (Array.isArray(table?.chats) ? table.chats : []).flatMap(c => (Array.isArray(c?.groups) ? c.groups : []).map(pair => pair?.[1])).filter(Number.isInteger);
+    } catch { return []; }
+  }
+
+  // The snapshot is taken under the lock, after the paused check, so a project removed or closed while
+  // a sync waits is never rebuilt from tabs read before the removal.
+  async function syncNow() {
+    if (paused > 0) return;
+    const ran = await withLock(async () => {
+      if (paused > 0) return false;
+      const { groups, tabs, skip } = await snapshot();
+      await change((model, live) => M.syncLive(model, { groups, tabs, live, skip }, { now: now(), makeId, newTabPage: newTabPage() }));
+      return true;
+    });
+    if (ran) await markSeen().catch(() => {});
+  }
+
+  async function bootId() {
+    const have = (await session.get(BOOT_KEY))[BOOT_KEY];
+    if (typeof have === 'string' && have) return have;
+    const made = makeId();
+    await session.set({ [BOOT_KEY]: made });
+    return made;
+  }
+  async function markSeen() {
+    const boot = await bootId();
+    const old = (await local.get(SEEN_KEY))[SEEN_KEY];
+    const prev = old && old.boot !== boot ? old.at : (Number.isFinite(old?.prev) ? old.prev : null);
+    await local.set({ [SEEN_KEY]: { at: now(), boot, prev } });
+  }
+  // The last moment the previous run of Chrome was seen, or null when Atlas never saw one.
+  async function closedAt() {
+    const seen = (await local.get(SEEN_KEY))[SEEN_KEY];
+    if (!seen || typeof seen !== 'object') return null;
+    const at = seen.boot === await bootId() ? seen.prev : seen.at;
+    return Number.isFinite(at) && at > 0 ? at : null;
+  }
+
+  function scheduleSync() {
+    if (timer !== null) clearTimer(timer);
+    timer = setTimer(() => { timer = null; void syncNow().catch(() => {}); }, delayMs);
+  }
+
+  async function paused_(task) {
+    paused += 1;
+    try { return await task(); } finally { paused -= 1; scheduleSync(); }
+  }
+
+  // ---- reading -------------------------------------------------------------------------
+
+  async function sidebar() { return M.normalizeSidebar((await local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY]); }
+  async function welcome() { return M.normalizeWelcome((await local.get(M.WELCOME_KEY))[M.WELCOME_KEY]); }
+
+  async function pagesFor(model) {
+    const out = {};
+    const ids = [...new Set(M.ordered(model).flatMap(project => project.pageIds))];
+    const docs = await Promise.all(ids.map(pageId => Pages.read(local, pageId).catch(() => null)));
+    ids.forEach((pageId, i) => {
+      const doc = docs[i];
+      if (doc) out[pageId] = { id: pageId, title: doc.title || 'Untitled', emoji: doc.emoji || '', url: Pages.pageUrl(api.runtime, pageId), updatedAt: doc.updatedAt || 0 };
+    });
+    return out;
+  }
+
+  // Every open sidebar asks for state after the same tab event; they share one read of Chrome's tabs
+  // instead of each taking its own. syncNow() keeps its own fresh snapshot under the lock.
+  let pendingSnapshot = null;
+  function sharedSnapshot() {
+    pendingSnapshot ??= snapshot().finally(() => { pendingSnapshot = null; });
+    return pendingSnapshot;
+  }
+
+  async function state(sender) {
+    const { groups, tabs } = await sharedSnapshot();
+    const model = await readModel();
+    const live = await readLive();
+    const open = {};
+    for (const group of groups) {
+      const pid = live[String(group.id)];
+      if (!pid || !model.projects[pid]) continue;
+      open[pid] = {
+        groupId: group.id,
+        windowId: group.windowId,
+        tabs: tabs.filter(t => t.groupId === group.id).sort((a, b) => a.index - b.index)
+          .map(t => ({ id: t.id, title: t.title || t.url || t.pendingUrl || 'New tab', url: t.url || t.pendingUrl || '', favIconUrl: safeIcon(t.favIconUrl), active: Boolean(t.active), pinned: Boolean(t.pinned) })),
+      };
+    }
+    const here = sender?.tab ? { tabId: sender.tab.id, windowId: sender.tab.windowId, groupId: sender.tab.groupId ?? -1, url: sender.tab.url || '' } : null;
+    return { ok: true, model, open, here, pages: await pagesFor(model), sidebar: await sidebar(), welcome: await welcome() };
+  }
+
+  // ---- opening and closing -------------------------------------------------------------
+
+  async function targetWindow(sender) {
+    const fromSender = sender?.tab?.windowId;
+    if (Number.isInteger(fromSender)) {
+      try { const w = await api.windows.get(fromSender); if (w && w.type === 'normal' && !w.incognito) return w.id; } catch { /* closed */ }
+    }
+    const windows = (await api.windows.getAll({ windowTypes: ['normal'] })).filter(w => !w.incognito);
+    const focused = windows.find(w => w.focused) || windows[0];
+    if (focused) return focused.id;
+    return (await api.windows.create({ focused: true })).id;
+  }
+
+  // Open one project: focus its group when it is already open, or rebuild the group from the
+  // saved tabs. A project with no saved tabs opens one new tab (its Home). Only one open per
+  // project runs at a time: a second click (a double-click, or a click while Welcome back is
+  // still bringing projects back) waits for the first and then just focuses the group it made.
+  const opening = new Map();
+  function openProject(id, sender, options) {
+    const busy = opening.get(id);
+    const run = (busy ? busy.catch(() => {}) : Promise.resolve()).then(() => openOne(id, sender, options));
+    const tail = run.finally(() => { if (opening.get(id) === tail) opening.delete(id); });
+    tail.catch(() => {});
+    opening.set(id, tail);
+    return run;
+  }
+
+  async function openOne(id, sender, { focus = true } = {}) {
+    const model = await readModel();
+    const project = M.get(model, id) || refuse('That project is gone.');
+    const live = await readLive();
+    const groups = await api.tabGroups.query({});
+    const existing = groups.find(g => live[String(g.id)] === id);
+    if (existing) {
+      if (focus) {
+        const tabs = (await api.tabs.query({ windowId: existing.windowId })).filter(t => t.groupId === existing.id);
+        const pick = tabs.find(t => t.active) || tabs[0];
+        if (existing.collapsed) await api.tabGroups.update(existing.id, { collapsed: false });
+        if (pick) await api.tabs.update(pick.id, { active: true });
+        await api.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+      return { groupId: existing.id, opened: false };
+    }
+    return paused_(async () => {
+      const windowId = await targetWindow(sender);
+      // An empty project opens on Chrome's own new tab page.
+      const urls = project.tabs.length ? project.tabs : [{ url: 'chrome://newtab/' }];
+      const made = [];
+      for (const [index, tab] of urls.entries()) {
+        made.push(await api.tabs.create({ windowId, url: tab.url, active: focus && index === 0, pinned: false }));
+      }
+      // Grouping, naming and mapping happen under the lock, so a sync already under way finishes first
+      // and the next one sees the group as this project's, never as a new unnamed group.
+      const groupId = await withLock(async () => {
+        const gid = await api.tabs.group({ tabIds: made.map(t => t.id), createProperties: { windowId } });
+        await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(gid)]: id } }));
+        await api.tabGroups.update(gid, { title: M.displayTitle(project), color: project.color, collapsed: false });
+        return gid;
+      });
+      if (focus) await api.windows.update(windowId, { focused: true }).catch(() => {});
+      return { groupId, opened: true };
+    });
+  }
+
+  // Save the group one last time, then close its tabs. The project stays in the sidebar.
+  async function closeProject(id) {
+    await syncNow();
+    const live = await readLive();
+    const groupId = Object.entries(live).find(([, pid]) => pid === id)?.[0];
+    if (!groupId) return { closed: false };
+    return paused_(async () => {
+      const tabs = (await api.tabs.query({})).filter(t => String(t.groupId) === groupId);
+      const windowId = tabs[0]?.windowId;
+      // Closing every tab of the only window would quit Chrome's window: keep one new tab.
+      if (Number.isInteger(windowId)) {
+        const all = await api.tabs.query({ windowId });
+        if (all.length === tabs.length) await api.tabs.create({ windowId, active: true });
+      }
+      await transact((m, l) => { const next = { ...l }; delete next[groupId]; return { live: next }; });
+      await api.tabs.remove(tabs.map(t => t.id));
+      return { closed: true };
+    });
+  }
+
+  // Put one website tab into a project (BLD-78). An open project takes it into its group. A
+  // closed project with saved tabs is opened first, beside the tab, so nothing saved is lost.
+  // An empty closed project becomes a new group holding just this tab. The tab stays where the
+  // person is looking; a project it was in before keeps its other tabs.
+  async function addTabTo(id, tabId) {
+    const project = M.get(await readModel(), id) || refuse('That project is gone.');
+    const tab = await api.tabs.get(intOr(tabId)).catch(() => refuse('That tab is gone.'));
+    if (!/^https?:/i.test(tab.url || tab.pendingUrl || '')) refuse('Only a website tab can go in a project.');
+    const live = await readLive();
+    let group = (await api.tabGroups.query({})).find(g => live[String(g.id)] === id);
+    if (group && tab.groupId === group.id) return { groupId: group.id, added: false };
+    if (!group && project.tabs.length) {
+      const { groupId } = await openProject(id, { tab }, { focus: false });
+      group = { id: groupId };
+    }
+    const groupId = await paused_(async () => {
+      if (group) {
+        await api.tabs.group({ tabIds: [tab.id], groupId: group.id });
+        return group.id;
+      }
+      return withLock(async () => {
+        const gid = await api.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+        await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(gid)]: id } }));
+        await api.tabGroups.update(gid, { title: M.displayTitle(project), color: project.color, collapsed: false });
+        return gid;
+      });
+    });
+    await api.tabs.update(tab.id, { active: true }).catch(() => {});
+    await syncNow().catch(() => {});
+    return { groupId, added: true };
+  }
+
+  // ---- welcome back --------------------------------------------------------------------
+
+  async function startupRestore({ settle } = {}) {
+    if (typeof settle === 'function') await settle().catch(() => {});
+    await syncNow();
+    const model = await readModel();
+    const live = await readLive();
+    const plan = M.restorePlan(model, await welcome(), Object.values(live));
+    const restored = [];
+    for (const id of plan.auto) {
+      try { await openProject(id, null, { focus: false }); restored.push(id); } catch { /* one bad project never stops the rest */ }
+    }
+    await session.set({ [PENDING_KEY]: { offer: plan.offer, restored, at: now() } });
+    if (plan.showPage) {
+      const windowId = await targetWindow(null);
+      await api.tabs.create({ windowId, url: api.runtime.getURL(WELCOME_PATH), active: true });
+    }
+    return { ...plan, restored };
+  }
+
+  // ---- messages ------------------------------------------------------------------------
+
+  const str = (v, name) => (typeof v === 'string' ? v : refuse(`${name} is missing.`));
+  const projectId = v => (typeof v === 'string' && /^p_[a-z0-9_]{1,40}$/i.test(v) ? v : refuse('That project is gone.'));
+  const intOr = v => (Number.isInteger(v) ? v : refuse('That tab is gone.'));
+
+  async function tabInProject(tabId) {
+    const tab = await api.tabs.get(intOr(tabId)).catch(() => refuse('That tab is gone.'));
+    const live = await readLive();
+    if (!live[String(tab.groupId)]) refuse('That tab is not in a project.');
+    return tab;
+  }
+
+  const handlers = {
+    'atlas.projects.state': (msg, sender) => state(sender),
+    'atlas.projects.open': async (msg, sender) => ({ ok: true, ...(await openProject(projectId(msg.id), sender)) }),
+    'atlas.projects.create': async (msg, sender) => {
+      const title = M.cleanTitle(msg.title) || refuse('Give the project a name.');
+      const color = M.COLORS.includes(msg.color) ? msg.color : M.COLORS[1 + (Math.floor(now() / 1000) % (M.COLORS.length - 1))];
+      const project = await transact(model => { const made = M.create(model, { title, color }, { id: makeId(), now: now() }); return { model: made.model, result: made.project }; });
+      // Made while on a website that is in no project: the project starts with that tab (BLD-78).
+      let added = false;
+      if (msg.withTab === true && Number.isInteger(sender?.tab?.id) && /^https?:/i.test(sender.tab.url || '')
+        && !(await readLive())[String(sender.tab.groupId)]) {
+        await addTabTo(project.id, sender.tab.id);
+        added = true;
+      } else if (msg.open !== false) await openProject(project.id, sender);
+      return { ok: true, id: project.id, added };
+    },
+    'atlas.projects.update': async msg => {
+      const id = projectId(msg.id);
+      const patch = {};
+      if (msg.title !== undefined) patch.title = M.cleanTitle(str(msg.title, 'A name')) || refuse('Give the project a name.');
+      if (msg.color !== undefined) patch.color = M.COLORS.includes(msg.color) ? msg.color : refuse('Pick one of Chrome\'s group colors.');
+      await transact(model => ({ model: M.update(model, id, patch, { now: now() }) }));
+      const groupId = Object.entries(await readLive()).find(([, pid]) => pid === id)?.[0];
+      if (groupId) await api.tabGroups.update(Number(groupId), { ...(patch.title ? { title: patch.title } : {}), ...(patch.color ? { color: patch.color } : {}) }).catch(() => {});
+      return { ok: true };
+    },
+    'atlas.projects.move': async msg => {
+      const id = projectId(msg.id);
+      await transact(model => ({ model: M.move(model, id, Number.isInteger(msg.toIndex) ? msg.toIndex : refuse('Where should it go?')) }));
+      return { ok: true };
+    },
+    'atlas.projects.setRestore': async msg => {
+      const id = projectId(msg.id);
+      await transact(model => ({ model: M.setRestore(model, id, msg.restore) }));
+      return { ok: true };
+    },
+    // Removes the project from Atlas. Its open tabs stay open, out of any group.
+    'atlas.projects.remove': async msg => {
+      const id = projectId(msg.id);
+      // Mirroring stays paused from the save through the ungroup, so a sync cannot bring the group back as a new project.
+      await paused_(async () => {
+        const live = await readLive();
+        const groupId = Object.entries(live).find(([, pid]) => pid === id)?.[0];
+        await transact((model, l) => { const next = { ...l }; if (groupId) delete next[groupId]; return { model: M.remove(model, id), live: next }; });
+        if (groupId) {
+          const tabs = (await api.tabs.query({})).filter(t => String(t.groupId) === groupId);
+          if (tabs.length && api.tabs.ungroup) await api.tabs.ungroup(tabs.map(t => t.id)).catch(() => {});
+        }
+      });
+      return { ok: true };
+    },
+    'atlas.projects.close': async msg => ({ ok: true, ...(await closeProject(projectId(msg.id))) }),
+    'atlas.projects.activateTab': async msg => {
+      const tab = await tabInProject(msg.tabId);
+      await api.tabs.update(tab.id, { active: true });
+      await api.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      return { ok: true };
+    },
+    'atlas.projects.closeTab': async msg => {
+      const tab = await tabInProject(msg.tabId);
+      await api.tabs.remove(tab.id);
+      return { ok: true };
+    },
+    // "Add this tab": the tab the sidebar is drawn in joins the project.
+    'atlas.projects.addTab': async (msg, sender) => {
+      const id = projectId(msg.id);
+      if (!Number.isInteger(sender?.tab?.id)) refuse('Open a website first.');
+      return { ok: true, ...(await addTabTo(id, sender.tab.id)) };
+    },
+    'atlas.projects.newPage': async (msg, sender) => {
+      const id = projectId(msg.id);
+      const model = await readModel();
+      if (!M.get(model, id)) refuse('That project is gone.');
+      const { doc, url } = await Pages.createPage(api.runtime, local, 'blank');
+      await transact(m => ({ model: M.addPage(m, id, doc.id) }));
+      if (msg.inPlace) await setSidebar({ note: doc.id });
+      else await openInProject(id, url, sender);
+      return { ok: true, pageId: doc.id };
+    },
+    'atlas.projects.openPage': async (msg, sender) => {
+      const id = projectId(msg.id);
+      const model = await readModel();
+      const project = M.get(model, id) || refuse('That project is gone.');
+      if (!project.pageIds.includes(msg.pageId)) refuse('That page is not in this project.');
+      if (msg.inPlace) await setSidebar({ note: msg.pageId });
+      else await openInProject(id, Pages.pageUrl(api.runtime, msg.pageId), sender);
+      return { ok: true };
+    },
+    // A note typed in the sidebar: added to the bottom of the project's Page (the one the
+    // sidebar names, or a new "Notes" Page when the project has none) with a link to the site
+    // it was typed on, and saved as that Page's last line so opening it lands there. The Page
+    // is not opened; the sidebar offers that.
+    'atlas.projects.quickNote': async (msg, sender) => {
+      const id = projectId(msg.id);
+      const text = typeof msg.text === 'string' ? msg.text.slice(0, 20000) : '';
+      if (!text.trim()) refuse('Type a note first.');
+      const project = M.get(await readModel(), id) || refuse('That project is gone.');
+      let pageId = msg.pageId ?? null;
+      if (pageId !== null && !project.pageIds.includes(pageId)) refuse('That page is not in this project.');
+      // No Page chosen: the project's Page changed most recently, or a new "Notes" Page.
+      if (pageId === null) {
+        let best = null;
+        for (const candidate of project.pageIds) {
+          const doc = await Pages.read(local, candidate);
+          if (doc && (!best || (doc.updatedAt || 0) > (best.updatedAt || 0))) best = doc;
+        }
+        pageId = best?.id ?? null;
+      }
+      if (pageId === null) {
+        const { doc } = await Pages.createPage(api.runtime, local, 'blank', { title: 'Notes' });
+        await transact(m => ({ model: M.addPage(m, id, doc.id) }));
+        pageId = doc.id;
+      }
+      const source = /^https?:/i.test(sender?.tab?.url || '') ? { url: sender.tab.url, title: sender.tab.title || '' } : null;
+      // Whether the note landed is decided inside the page lock, on the copy the note was added
+      // to: an editor save in another tab can move the revision without the note being added.
+      let added = null;
+      const stored = await Pages.mutate(local, pageId, doc => {
+        const next = appendNote(doc, text, { source });
+        added = next !== doc ? next.blocks.at(-1)?.id ?? null : null;
+        return next;
+      });
+      if (!stored) refuse('That page is gone.');
+      if (!added || !stored.blocks.some(block => block.id === added)) refuse('That page is full.');
+      await Pages.writeLastBlock(local, pageId, added);
+      return { ok: true, pageId, title: stored.title || 'Untitled' };
+    },
+    'atlas.projects.restoreMany': async (msg, sender) => {
+      const ids = Array.isArray(msg.ids) ? msg.ids.map(projectId) : refuse('Pick the projects to bring back.');
+      // from: { [projectId]: at } brings a project back from one of its earlier points.
+      const from = msg.from && typeof msg.from === 'object' ? msg.from : {};
+      const opened = [];
+      const missed = [];
+      for (const id of ids) {
+        try {
+          const at = from[id];
+          if (Number.isFinite(at) && !Object.values(await readLive()).includes(id)) {
+            await transact(model => ({ model: M.rewind(model, id, at, { now: now() }) }));
+          }
+          await openProject(id, sender, { focus: false });
+          opened.push(id);
+        } catch { missed.push(id); /* one bad project never stops the rest */ }
+      }
+      await session.set({ [PENDING_KEY]: { offer: [], restored: opened, at: now() } });
+      return { ok: true, opened, missed };
+    },
+    'atlas.projects.importArc': async msg => {
+      const spaces = Array.isArray(msg.spaces) ? msg.spaces : refuse('Nothing to import.');
+      const made = await transact(model => {
+        let next = model;
+        const ids = [];
+        for (const space of spaces.slice(0, M.MAX_PROJECTS)) {
+          if (!space || typeof space !== 'object') continue;
+          const tabs = (Array.isArray(space.tabs) ? space.tabs : []).map(t => ({ url: t?.url, title: t?.title, pinned: t?.pinned === true }));
+          if (next.order.length >= M.MAX_PROJECTS) break;
+          const out = M.create(next, { title: M.cleanTitle(space.title) || 'Arc space', color: M.COLORS.includes(space.color) ? space.color : 'blue', tabs }, { id: makeId(), now: now(), newTabPage: newTabPage() });
+          next = out.model;
+          ids.push(out.project.id);
+        }
+        return { model: next, result: ids };
+      });
+      return { ok: true, ids: made };
+    },
+    'atlas.welcome.get': async () => ({ ok: true, welcome: await welcome() }),
+    'atlas.welcome.set': async msg => {
+      if (!M.WELCOME_MODES.includes(msg.mode)) refuse('Pick ask, all or none.');
+      await local.set({ [M.WELCOME_KEY]: M.normalizeWelcome({ mode: msg.mode, summaryAfterAll: msg.summaryAfterAll === true }) });
+      return { ok: true };
+    },
+    'atlas.welcome.pending': async () => {
+      const pending = (await session.get(PENDING_KEY))[PENDING_KEY] || { offer: [], restored: [] };
+      const model = await readModel();
+      const live = Object.values(await readLive());
+      const pick = ids => (Array.isArray(ids) ? ids : []).map(id => model.projects[id]).filter(Boolean)
+        .map(p => ({ id: p.id, title: M.displayTitle(p), color: p.color, tabs: p.tabs.length, pages: p.pageIds.length, restore: p.restore, updatedAt: p.updatedAt, open: live.includes(p.id) }));
+      return { ok: true, offer: pick(pending.offer), restored: pick(pending.restored), welcome: await welcome(), closedAt: await closedAt() };
+    },
+    'atlas.welcome.dismiss': async () => { await session.set({ [PENDING_KEY]: { offer: [], restored: [], at: now() } }); return { ok: true }; },
+    'atlas.sidebar.set': async (msg, sender) => {
+      await setSidebar(msg, { site: !fromExtensionPage(sender) });
+      return { ok: true };
+    },
+  };
+
+  // A website's content script may move, fold or resize the panels and close the note, but
+  // only Atlas's own pages choose which note is shown.
+  function setSidebar(msg, { site = false } = {}) {
+    return withLock(async () => {
+      const next = { ...await sidebar() };
+      if (typeof msg.shown === 'boolean') next.shown = msg.shown;
+      if (typeof msg.folded === 'boolean') next.folded = msg.folded;
+      if (Number.isFinite(msg.width)) next.width = msg.width;
+      if (Number.isFinite(msg.noteWidth)) next.noteWidth = msg.noteWidth;
+      if (msg.note === null || (!site && typeof msg.note === 'string')) next.note = msg.note;
+      await local.set({ [M.SIDEBAR_KEY]: M.normalizeSidebar(next) });
+    });
+  }
+
+  const fromExtensionPage = sender => typeof sender?.url === 'string' && sender.url.startsWith(extensionOrigin());
+
+  async function openInProject(id, url, sender) {
+    const { groupId } = await openProject(id, sender, { focus: false });
+    const tabs = (await api.tabs.query({})).filter(t => t.groupId === groupId);
+    const already = tabs.find(t => (t.url || t.pendingUrl) === url);
+    if (already) {
+      await api.tabs.update(already.id, { active: true });
+      return;
+    }
+    const windowId = tabs[0]?.windowId ?? await targetWindow(sender);
+    await paused_(async () => {
+      const tab = await api.tabs.create({ windowId, url, active: true });
+      await api.tabs.group({ tabIds: [tab.id], groupId });
+    });
+  }
+
+  function trusted(sender, type) {
+    if (!sender || sender.id !== api.runtime.id) return false;
+    const fromPage = typeof sender.url === 'string' && sender.url.startsWith(extensionOrigin());
+    if (fromPage) return true;
+    // Atlas's content script on a website may only move the sidebar.
+    return type === 'atlas.sidebar.set' && Boolean(sender.tab);
+  }
+
+  function onMessage(message, sender, respond) {
+    const type = message?.type;
+    if (typeof type !== 'string' || !PAGE_MESSAGES.has(type)) return false;
+    if (!trusted(sender, type)) { respond({ ok: false, error: { message: 'Atlas only answers its own pages.', refusal: true } }); return false; }
+    Promise.resolve().then(() => handlers[type](message, sender))
+      .then(respond, error => respond({ ok: false, error: { message: error?.message || 'Something went wrong.', refusal: error instanceof Refusal || error instanceof M.ProjectsError } }));
+    return true;
+  }
+
+  function toggleSidebar() {
+    return withLock(async () => {
+      const current = await sidebar();
+      await local.set({ [M.SIDEBAR_KEY]: M.normalizeSidebar({ ...current, shown: !current.shown }) });
+      return !current.shown;
+    });
+  }
+
+  function onRemoved(tabId, info) {
+    if (info?.isWindowClosing) return; // Chrome is closing a window: keep the saved tabs as they were
+    scheduleSync();
+  }
+  function onUpdated(tabId, change) {
+    if (change && ('url' in change || 'title' in change || 'groupId' in change || 'pinned' in change || change.status === 'complete')) scheduleSync();
+  }
+
+  function listen() {
+    api.runtime.onMessage.addListener(onMessage);
+    api.tabs.onCreated?.addListener(scheduleSync);
+    api.tabs.onRemoved?.addListener(onRemoved);
+    api.tabs.onUpdated?.addListener(onUpdated);
+    api.tabs.onMoved?.addListener(scheduleSync);
+    api.tabs.onAttached?.addListener(scheduleSync);
+    api.tabs.onDetached?.addListener(scheduleSync);
+    api.tabGroups?.onCreated?.addListener(scheduleSync);
+    api.tabGroups?.onUpdated?.addListener(scheduleSync);
+    api.tabGroups?.onRemoved?.addListener(scheduleSync);
+    api.tabGroups?.onMoved?.addListener(scheduleSync);
+    api.action?.onClicked?.addListener(() => { void toggleSidebar().catch(() => {}); });
+    api.alarms?.onAlarm?.addListener(alarm => { if (alarm?.name === SEEN_ALARM) void markSeen().catch(() => {}); });
+    if (api.alarms?.get) {
+      void (async () => { if (!(await api.alarms.get(SEEN_ALARM))) await api.alarms.create(SEEN_ALARM, { periodInMinutes: 1 }); })().catch(() => {});
+    }
+  }
+
+  return { listen, onMessage, syncNow, markSeen, closedAt, scheduleSync, startupRestore, openProject, closeProject, toggleSidebar, state, readModel, readLive, handlers };
+}
+
+function safeIcon(url) {
+  return typeof url === 'string' && /^(https:|data:image\/)/.test(url) && url.length < 8192 ? url : '';
+}
+
+let service = null;
+export function initProjectsBackground({ settle } = {}) {
+  if (service) return service;
+  service = createProjectsService();
+  service.listen();
+  chrome.runtime.onStartup.addListener(() => { void service.startupRestore({ settle }).catch(() => {}); });
+  chrome.runtime.onInstalled.addListener(() => { void service.syncNow().catch(() => {}); });
+  void service.syncNow().catch(() => {});
+  return service;
+}
+export const toggleSidebar = () => (service ? service.toggleSidebar() : Promise.resolve(false));

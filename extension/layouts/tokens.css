@@ -1,0 +1,213 @@
+/* Atlas Layouts — foundation tokens (Phase 2 / Step 1). Locked 2026-09-06.
+   Three appearance presets share one semantic API. Browser appearance is the default. */
+
+:root {
+  /* The glyph on an --ui-accent fill (the Home send button); white in every Atlas UI theme. */
+  --ui-on-accent: #ffffff;
+  --shadow-color: rgb(0 0 0 / 45%);
+  /* Accent — exactly one meaning: selected · on · Home · focus · active state.
+     NOT for primary CTAs (those are the neutral high-contrast button) and never decorative.
+     Settings pages (every page on connections/settings-page.css, plus the Routines page) narrow this further: the accent
+     fills only a switch that is on, and selected rows, segments, radios and focus rings there are neutral. */
+  --accent: #3b5bdb;
+
+  /* Status — structural first, tint second. No red/amber/green scopes. */
+  --status-connected-bg: #152418;
+  --status-connected-border: #1f3a24;
+  --status-connected-text: #9fd6a8;
+  --destructive-text: #f07070;
+  --destructive-border: #3a2323;
+  --destructive-bg: #2a1616;
+
+  /* Content colour (belongs to widgets, never chrome) */
+  --move-up: #6fcf97;
+  --move-down: #f07070;
+
+  /* Type */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Minimum chrome text is 11/14. No 10px UI text. */
+  --text-caption: 11px;   --lh-caption: 14px;
+  --text-small: 12px;     --lh-small: 16px;
+  --text-body: 13px;      --lh-body: 18px;
+  --text-body-lg: 14px;   --lh-body-lg: 20px;
+  --text-title: 16px;     --lh-title: 22px;
+  --text-heading: 20px;   --lh-heading: 26px;
+  --text-display: 28px;   --lh-display: 34px;
+  --tracking-caps: 0.08em;
+
+  /* Shape */
+  --radius-tag: 4px;
+  --radius-control: 7px;
+  --radius-card-inner: 8px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+  --hairline: 1px;
+
+  /* Space */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px;
+
+  /* Controls */
+  --control-compact: 28px;
+  --control-default: 32px;
+  --control-primary: 36px;
+  --state-disabled-opacity: 0.4;
+  --thumb-min: 44px;   /* minimum hit target */
+}
+
+/* Set again on every preset root, so a layout drawn inside a page in another theme
+   (the builder canvas, a preview frame) computes these from its own preset. */
+:root, [data-preset] {
+  --focus-ring: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent);   /* focus-visible on every interactive element */
+  --accent-text: #8ab4ff;        /* accent used as text/caption on dark surfaces */
+  --accent-tint: #1b2a4a;        /* accent pill background (e.g. unsaved changes) */
+  --accent-tint-border: #243a6b;
+  --state-hover-border: var(--border-strong);
+}
+
+/* ---- Presets: base · raised · border · three text steps. Nothing above raised. ----
+   Verified contrast (WCAG): text-1/2/3 on base and raised all ≥ 4.5:1 in every preset.
+   text-3 is NOT permitted on border-fill surfaces (selected/hover rows): AB 4.25, G 4.41, H 3.81.
+   Selected/hover fills carry text-2 or text-1 only. */
+[data-preset="all-black"] {
+  --bg-base: #000000;
+  --bg-raised: #0f0f10;
+  --bg-chrome: #0a0a0b;
+  --border: #1e1e21;
+  --border-strong: #2a2a2e;
+  --text-1: #f2f2f2;
+  --text-2: #a8a8ad;
+  --text-3: #80808a;   /* 4.90:1 on raised, 5.37:1 on base (was #6f6f78 = 3.85:1) */
+  --primary-btn-bg: #f2f2f2;
+  --primary-btn-text: #000000;
+  --skeleton: #2a2a2e;
+}
+:root, [data-preset="graphite"] {
+  --bg-base: #0d0d0f;
+  --bg-raised: #161618;
+  --bg-chrome: #131316;
+  --border: #26262a;
+  --border-strong: #34343a;
+  --text-1: #e6e6e8;
+  --text-2: #b3b3ba;
+  --text-3: #8a8a93;
+  --primary-btn-bg: #e6e6e8;
+  --primary-btn-text: #0d0d0f;
+  --skeleton: #34343a;
+}
+[data-preset="heather"] {
+  --bg-base: #1b1b20;
+  --bg-raised: #24242b;
+  --bg-chrome: #202026;
+  --border: #34343d;
+  --border-strong: #3e3e48;
+  --text-1: #ececf2;
+  --text-2: #b9b9c4;
+  --text-3: #8e8e9c;
+  --primary-btn-bg: #ececf2;
+  --primary-btn-text: #1b1b20;
+  --skeleton: #3e3e48;
+}
+
+/* ---- Public semantic layer (T-01) ----------------------------------------
+   Everything above is the private layer: dark-only, three presets, names that
+   describe where a colour is used in this stylesheet. Everything below is the
+   public layer the committed screens specify -- ten names, four groups, a light
+   value and a dark value for each. Screen 10 is the authority for both.
+
+   Two axes, kept separate on purpose. `data-preset` stays exactly what it is
+   today and still drives the private tokens. `data-mode` is new and drives only
+   the ten below. Nothing in the render path consumes them yet, so adding them
+   changes no pixel; projecting them onto the private tokens is a later step
+   that must be reviewed on its own.
+
+   Dark sits on the bare `:root` so the shipped default is byte-for-byte the
+   behaviour it is today. The light block follows it and, at equal specificity,
+   wins by source order when `data-mode="light"` is present.
+   ------------------------------------------------------------------------- */
+:root,
+[data-mode="dark"] {
+  --atlas-canvas-background: #0b0c0e;
+  --atlas-canvas-rail: #0e0f12;
+  --atlas-canvas-panel: #101115;
+  --atlas-text-primary: #efefe9;
+  --atlas-text-secondary: #9a9c96;
+  --atlas-text-tertiary: #6b6d68;
+  --atlas-line-hairline: #232529;
+  --atlas-line-row: #17181c;
+  --atlas-accent-primary: #a99bf5;
+  /* Derived, never stored: 14% of the accent above. It is repeated in each mode
+     block on purpose. A custom property is substituted at computed-value time on
+     the element that DECLARES it and then inherits already-substituted, so a
+     single declaration on :root would bake in the root's accent and a subtree
+     carrying its own data-mode would inherit the wrong fill. Declaring it beside
+     each accent keeps the derivation correct wherever a mode is scoped -- which
+     this codebase already does for presets (atlas-layouts-render.js sets
+     data-preset on a frame, not the root). 14% matches ACCENT_SUBTLE_ALPHA in
+     atlas-layouts-schema.js. */
+  --atlas-accent-subtle: color-mix(in srgb, var(--atlas-accent-primary) 14%, transparent);
+}
+
+[data-mode="light"] {
+  --atlas-canvas-background: #f4f4f1;
+  --atlas-canvas-rail: #ecece8;
+  --atlas-canvas-panel: #f8f8f6;
+  --atlas-text-primary: #16171a;
+  --atlas-text-secondary: #6b6d68;
+  /* tertiary and secondary trade values between modes -- per screen 10. */
+  --atlas-text-tertiary: #9a9c96;
+  --atlas-line-hairline: #ddddd8;
+  --atlas-line-row: #e9e9e4;
+  --atlas-accent-primary: #7e6fe0;
+  /* Derived, never stored: see the note in the dark block above. */
+  --atlas-accent-subtle: color-mix(in srgb, var(--atlas-accent-primary) 14%, transparent);
+}
+
+/* Atlas UI themes (rail, tab list, settings). Separate names (--ui-*) and a separate
+   attribute so the Layouts presets above keep working unchanged. Eclipse Light and
+   All Black are the reference light and dark screens (atlas-ui-reference-2026-10-06,
+   ref.css :root and html[data-theme="dark"]). --ui-rail may be a gradient. */
+[data-atlas-theme="eclipse-light"] {
+  color-scheme: light;
+  --ui-bg: #ffffff; --ui-bg2: #f7f7f8; --ui-bg3: #f1f3f4;
+  --ui-line: #e3e3e6; --ui-line2: #d9d9de;
+  --ui-text: #1d1d1f; --ui-text2: #3c4043; --ui-muted: #6b6b73; --ui-muted2: #8a8a92; --ui-faint: #c3c3c8;
+  --ui-accent: #2457d6; --ui-accent-bg: #eef1f8; --ui-accent-text: #1f3a7a; --ui-accent-fill: #2457d6;
+  --ui-pro: #f3dc86; --ui-pro-text: #5a4500;
+  --ui-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+  --ui-menu: #ffffff; --ui-sel: #e7ebf6; --ui-hl: #f1eefb; --ui-pill: #eeeef1; --ui-pill-text: #55555c;
+  --ui-rail: var(--ui-bg2); --ui-side: linear-gradient(180deg, #eceef7, #f2f1f6);
+  --ui-fav-bg: transparent; --ui-danger: #b4262b;
+}
+[data-atlas-theme="all-black"] {
+  color-scheme: dark;
+  --ui-bg: #131315; --ui-bg2: #1a1a1d; --ui-bg3: #232327;
+  --ui-line: #2a2a2f; --ui-line2: #36363c;
+  --ui-text: #ececef; --ui-text2: #d0d0d6; --ui-muted: #9a9aa2; --ui-muted2: #7c7c86; --ui-faint: #4a4a52;
+  --ui-accent: #6b8dff; --ui-accent-bg: #1e2740; --ui-accent-text: #b9c7ff; --ui-accent-fill: #4468e8;
+  --ui-pro: #6b5a1d; --ui-pro-text: #f3dc86;
+  --ui-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+  --ui-menu: #1f1f23; --ui-sel: #2a3350; --ui-hl: #2b2540; --ui-pill: #2a2a2f; --ui-pill-text: #b5b5bd;
+  --ui-rail: var(--ui-bg2); --ui-side: linear-gradient(180deg, #1b1d27, #191a1f);
+  --ui-fav-bg: transparent; --ui-danger: #ff7a7a;
+}
+/* Slate: the third built-in (B7). No reference screen draws it, so it is All Black's
+   structure on a blue-grey base: one hue (~215) for surfaces and lines, the same
+   accent family as All Black lifted for contrast on the lighter base. */
+[data-atlas-theme="slate"] {
+  color-scheme: dark;
+  --ui-bg: #1e232b; --ui-bg2: #252b34; --ui-bg3: #2e353f;
+  --ui-line: #333a45; --ui-line2: #3f4754;
+  --ui-text: #e6eaf0; --ui-text2: #c9d0da; --ui-muted: #98a2b0; --ui-muted2: #7b8594; --ui-faint: #4b5361;
+  --ui-accent: #7aa2ff; --ui-accent-bg: #24304a; --ui-accent-text: #c3d3ff; --ui-accent-fill: #4468e8;
+  --ui-pro: #6b5a1d; --ui-pro-text: #f3dc86;
+  --ui-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+  --ui-menu: #262c36; --ui-sel: #2c3a57; --ui-hl: #2d2f48; --ui-pill: #2e353f; --ui-pill-text: #b7c0cc;
+  --ui-rail: var(--ui-bg2); --ui-side: linear-gradient(180deg, #222833, #1f242c);
+  --ui-fav-bg: transparent; --ui-danger: #ff7a7a;
+}
+/* Custom (B7): themes/themes.js writes every --ui-* value inline on <html>; this block
+   only names the colour scheme for form controls and scrollbars. */
+[data-atlas-theme="custom"][data-atlas-tone="light"] { color-scheme: light; }
+[data-atlas-theme="custom"][data-atlas-tone="dark"] { color-scheme: dark; }

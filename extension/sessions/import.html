@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Import from Arc</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="import.css">
+</head>
+<!-- Settings > Import and export. The shared Settings shell (connections/settings-page.css); the theme comes from layouts/home-theme.js.
+     Each section is a heading, one muted line, and a bordered list group whose rows keep their action inside the row (import.css). -->
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r on" aria-current="page" href="../sessions/import.html">Import from Arc</a>
+  </nav>
+  <main class="sbody" aria-labelledby="transfer-title">
+    <h1 id="transfer-title">Import from Arc</h1>
+    <section aria-labelledby="arc-title">
+      <h3 id="arc-title">Arc spaces</h3>
+      <p class="desc">Choose Arc's file and each space becomes a project in your sidebar right away, with its pinned and unpinned tabs. Arc keeps them in one file on your Mac.</p>
+      <div class="grp">
+        <div class="set">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg></span>
+          <div class="l"><b id="arc-label">Arc sidebar file</b><span class="path"><code id="arc-path">~/Library/Application Support/Arc/StorableSidebar.json</code> <button type="button" class="btn copy" id="arc-copy">Copy path</button></span></div>
+          <div class="pick">
+            <label class="btn" for="arc-file">Choose file…</label>
+            <input type="file" id="arc-file" class="sr-only" aria-labelledby="arc-label" accept="application/json,.json">
+          </div>
+        </div>
+        <div id="arc-preview" hidden>
+          <div class="arc-rows" id="arc-spaces" role="group" aria-label="Arc spaces to import"></div>
+          <div class="set arc-go">
+            <span class="arc-note" id="arc-note"></span>
+            <button type="button" id="arc-import" class="btn">Import</button>
+          </div>
+        </div>
+      </div>
+      <p class="foot hint">In the file window, press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>G</kbd> and paste the path to jump straight to it.</p>
+      <p id="arc-status" class="foot" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="arc-import.js"></script>
+</body>
+</html>
