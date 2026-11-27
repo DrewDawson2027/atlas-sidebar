@@ -1,29 +1,11 @@
 // Atlas new tab. The sidebar comes from onpage/content.js, loaded by newtab.html, so opening a
-// new tab no longer hides it. This file runs the search box and the "Pick up where you left off" list.
+// new tab no longer hides it. Typing goes to Chrome's address bar, which Chrome focuses first on
+// every new tab, so this page has no search box of its own (Drew, 2026-11-26). It only lists the
+// Pages written in last, when there are any.
 const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
 const MAX_RECENT = 6;
-const form = document.getElementById('go');
-const input = document.getElementById('q');
 const recent = document.getElementById('recent');
 const list = document.getElementById('recent-list');
-
-// "example.com", "localhost:3000/x" and full addresses open directly; anything else is a search.
-export function asAddress(text) {
-  const t = text.trim();
-  if (!t || /\s/.test(t)) return null;
-  if (/^(https?|file|chrome|chrome-extension):/i.test(t)) return t;
-  if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|[\w-]+(\.[\w-]+)*\.[a-z]{2,})(:\d+)?([/?#].*)?$/i.test(t)) return `https://${t}`;
-  return null;
-}
-
-form.addEventListener('submit', event => {
-  event.preventDefault();
-  const text = input.value.trim();
-  if (!text) return;
-  const address = asAddress(text);
-  if (address) location.href = address;
-  else chrome.search.query({ text, disposition: 'CURRENT_TAB' });
-});
 
 function ago(ms) {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));

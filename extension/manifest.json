@@ -28,8 +28,7 @@
     "tabGroups",
     "alarms",
     "notifications",
-    "favicon",
-    "search"
+    "favicon"
   ],
   "content_scripts": [
     {

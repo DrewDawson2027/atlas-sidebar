@@ -46,7 +46,7 @@ test('a new tab is the Atlas page, with the sidebar on it', { skip, timeout: 60_
     const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
     assert.ok(frame, 'the sidebar is on the new tab');
     await frame.waitForSelector('[data-act="new"]');
-    assert.ok(await page.$('#q'), 'with a search box');
+    assert.equal(await page.$('input'), null, 'and no search box of its own: Chrome puts typing in the address bar (Drew, 2026-11-26)');
     assert.deepEqual(errors, []);
   });
 });
