@@ -219,6 +219,32 @@ test('the toolbar button flips shown', async () => {
   assert.equal((await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY].shown, false);
 });
 
+// Drew, 2026-11-26: clicking the Atlas button on a Chrome page did nothing he could see.
+test('the toolbar button: a website flips shown, a Chrome page opens a new tab with the sidebar', async () => {
+  const { chrome } = setup([{ focused: true, tabs: [{ url: 'https://a.com', active: true }, { url: 'chrome://settings/' }], groups: {} }]);
+  const [site, settings] = [...chrome.model.tabs.values()];
+  const shown = async () => (await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY]?.shown;
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  chrome.action.onClicked.listeners[0](site); await tick();
+  assert.equal(await shown(), false, 'a website toggles it off');
+  const before = chrome.model.tabs.size;
+  chrome.action.onClicked.listeners[0](settings); await tick(); await tick();
+  assert.equal(await shown(), true, 'a Chrome page turns it on');
+  assert.equal(chrome.model.tabs.size, before + 1, 'and opens a new tab, where it shows');
+  chrome.action.onClicked.listeners[0]({ ...site, url: 'chrome://newtab/' }); await tick();
+  assert.equal(await shown(), false, 'the new tab toggles like a website');
+});
+
+// Drew, 2026-11-26: three projects made together all came out pink.
+test('new projects each get a different color until the colors run out', async () => {
+  const { chrome } = setup();
+  for (const title of ['One', 'Two', 'Three', 'Four']) await send(chrome, { type: 'atlas.projects.create', title });
+  const model = await saved(chrome);
+  const made = model.order.map(id => model.projects[id].color);
+  assert.equal(new Set(made).size, 4, `four colors, saw ${made}`);
+  assert.deepEqual(made.slice(0, 2).sort(), ['blue', 'purple'].sort());
+});
+
 async function startupWith(welcome, restoreOf = {}) {
   const { chrome, service } = setup([{ focused: true, tabs: [{ url: 'chrome://newtab/', active: true }], groups: {} }]);
   let model = M.emptyModel();

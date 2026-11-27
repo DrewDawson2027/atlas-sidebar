@@ -347,13 +347,24 @@ export function createProjectsService({
     return tab;
   }
 
+  // A new project takes the color fewest projects have, in a fixed order, so the first few never match.
+  const PICK = ['blue', 'purple', 'green', 'orange', 'pink', 'cyan', 'red', 'yellow'];
+  function nextColor(model) {
+    const used = new Map(PICK.map(c => [c, 0]));
+    for (const p of M.ordered(model)) if (used.has(p.color)) used.set(p.color, used.get(p.color) + 1);
+    return PICK.reduce((best, c) => (used.get(c) < used.get(best) ? c : best), PICK[0]);
+  }
+
   const handlers = {
     'atlas.projects.state': (msg, sender) => state(sender),
     'atlas.projects.open': async (msg, sender) => ({ ok: true, ...(await openProject(projectId(msg.id), sender)) }),
     'atlas.projects.create': async (msg, sender) => {
       const title = M.cleanTitle(msg.title) || refuse('Give the project a name.');
-      const color = M.COLORS.includes(msg.color) ? msg.color : M.COLORS[1 + (Math.floor(now() / 1000) % (M.COLORS.length - 1))];
-      const project = await transact(model => { const made = M.create(model, { title, color }, { id: makeId(), now: now() }); return { model: made.model, result: made.project }; });
+      const project = await transact(model => {
+        const color = M.COLORS.includes(msg.color) ? msg.color : nextColor(model);
+        const made = M.create(model, { title, color }, { id: makeId(), now: now() });
+        return { model: made.model, result: made.project };
+      });
       // Made while on a website that is in no project: the project starts with that tab (BLD-78).
       let added = false;
       if (msg.withTab === true && Number.isInteger(sender?.tab?.id) && /^https?:/i.test(sender.tab.url || '')
@@ -587,6 +598,14 @@ export function createProjectsService({
     });
   }
 
+  async function clickedToolbar(tab) {
+    const url = tab?.url || tab?.pendingUrl || '';
+    if (!url || /^https?:/i.test(url) || /^chrome:\/\/newtab\/?$/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
+    await setSidebar({ shown: true });
+    await api.tabs.create({ ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {}), active: true });
+    return true;
+  }
+
   function onRemoved(tabId, info) {
     if (info?.isWindowClosing) return; // Chrome is closing a window: keep the saved tabs as they were
     scheduleSync();
@@ -607,7 +626,10 @@ export function createProjectsService({
     api.tabGroups?.onUpdated?.addListener(scheduleSync);
     api.tabGroups?.onRemoved?.addListener(scheduleSync);
     api.tabGroups?.onMoved?.addListener(scheduleSync);
-    api.action?.onClicked?.addListener(() => { void toggleSidebar().catch(() => {}); });
+    // The toolbar button always does something you can see. On a website or a new tab it shows or
+    // hides the sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store), so there
+    // it opens a new tab with the sidebar showing.
+    api.action?.onClicked?.addListener(tab => { void clickedToolbar(tab).catch(() => {}); });
     api.alarms?.onAlarm?.addListener(alarm => { if (alarm?.name === SEEN_ALARM) void markSeen().catch(() => {}); });
     if (api.alarms?.get) {
       void (async () => { if (!(await api.alarms.get(SEEN_ALARM))) await api.alarms.create(SEEN_ALARM, { periodInMinutes: 1 }); })().catch(() => {});

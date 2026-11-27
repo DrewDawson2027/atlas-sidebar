@@ -7,28 +7,26 @@
   <link rel="stylesheet" href="sidebar.css">
 </head>
 <body>
-  <header class="head wide">
-    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/></svg>
-    <span class="name">Atlas</span>
+  <div class="top wide">
+    <label class="search">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="q" type="text" placeholder="Search tabs and Pages" autocomplete="off" spellcheck="false" aria-label="Search tabs and Pages">
+      <button class="clear" id="clear" type="button" aria-label="Clear search" hidden>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </label>
     <button class="iconbtn" id="fold" type="button" title="Fold the sidebar" aria-label="Fold the sidebar">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/></svg>
     </button>
-  </header>
-  <label class="search wide">
-    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
-    <input id="q" type="text" placeholder="Search tabs and Pages" autocomplete="off" spellcheck="false" aria-label="Search tabs and Pages">
-    <button class="clear" id="clear" type="button" aria-label="Clear search" hidden>
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button>
-  </label>
+  </div>
   <main class="list wide" id="list" aria-label="Projects"></main>
   <section class="recall wide" id="recall" aria-label="From your notes" hidden></section>
   <section class="quick wide" id="quick" hidden>
     <label class="qlabel" for="note" id="quick-to">Quick note</label>
-    <textarea id="note" rows="2" placeholder="Type a note, it lands at the bottom of the Page..." spellcheck="true" maxlength="20000"></textarea>
+    <textarea id="note" rows="1" placeholder="Jot a note" spellcheck="true" maxlength="20000"></textarea>
     <div class="qdone" id="quick-done" aria-live="polite"></div>
   </section>
-  <footer class="foot wide" id="foot" aria-live="polite"></footer>
+  <footer class="foot wide" id="foot" aria-live="polite" hidden></footer>
   <nav class="strip" id="strip" aria-label="Projects, folded"></nav>
   <script type="module" src="sidebar.js"></script>
 </body>

@@ -192,7 +192,14 @@ function renderQuick() {
   const target = quickTarget();
   quick.hidden = !target;
   if (!target) return;
-  quickTo.textContent = target.page ? `Quick note to ${target.page.title || 'Untitled'}` : 'Quick note to a new Notes Page';
+  const where = target.page ? (target.page.title || 'Untitled') : 'a new Notes Page';
+  quickTo.textContent = `Quick note to ${where}`;
+  note.placeholder = `Jot a note in ${where}`;
+}
+// The box is one line until there is more to show, and grows with the text up to its CSS max-height.
+function fitNote() {
+  note.style.height = 'auto';
+  note.style.height = `${note.scrollHeight + 2}px`;
 }
 let quickSaving = false;
 async function saveQuick() {
@@ -203,6 +210,7 @@ async function saveQuick() {
   try {
     const out = await send('atlas.projects.quickNote', { id: target.project.id, pageId: target.page?.id ?? null, text });
     note.value = '';
+    fitNote();
     quickDone.innerHTML = `<span class="ok">${svg('check')}</span><span>Added to ${esc(out.title)}</span>
       <span aria-hidden="true">·</span><button class="qopen" type="button" data-act="page" data-id="${esc(target.project.id)}" data-page="${esc(out.pageId)}">Open</button>`;
     soon(0);
@@ -212,7 +220,7 @@ note.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void saveQuick(); }
   if (event.key === 'Escape') { event.preventDefault(); note.blur(); }
 });
-note.addEventListener('input', () => { if (quickDone.childElementCount) quickDone.replaceChildren(); });
+note.addEventListener('input', () => { fitNote(); if (quickDone.childElementCount) quickDone.replaceChildren(); });
 
 function renderList() {
   const all = projects();
@@ -220,7 +228,7 @@ function renderList() {
   if (!state) { list.innerHTML = ''; return; }
   if (!all.length && editing?.kind !== 'new') {
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
-      A project is a named group of tabs that Atlas keeps for you, even after Chrome closes.
+      A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
       Make one here, or <a href="#" data-act="import">bring your Arc spaces over</a>.</div>
       <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>`;
     return;
@@ -284,7 +292,7 @@ function body(p, open, here) {
 function renderStrip() {
   if (!sidebar.folded) { strip.innerHTML = ''; return; }
   const here = hereId();
-  strip.innerHTML = `<button class="iconbtn" type="button" data-act="unfold" title="Unfold the sidebar" aria-label="Unfold the sidebar">${svg('mark')}</button>
+  strip.innerHTML = `<button class="iconbtn" type="button" data-act="unfold" title="Unfold the sidebar" aria-label="Unfold the sidebar">${svg('unfold')}</button>
     <button class="iconbtn" type="button" data-act="searchfold" title="Search tabs and Pages" aria-label="Search tabs and Pages">${svg('search')}</button>
     <hr>
     ${projects().map(p => `<button class="pbtn${p.id === here ? ' here' : ''}${openOf(p.id) ? '' : ' closed'}" type="button" style="--pc:${color(p.color)}"
@@ -301,24 +309,15 @@ function freshName() {
   }
 }
 
-function savedLabel() {
-  const latest = Math.max(0, ...projects().map(p => p.updatedAt || 0));
-  if (!latest) return 'Saved on this computer';
-  const s = Math.round((Date.now() - latest) / 1000);
-  let when = 'just now';
-  if (s >= 60 && s < 3600) when = `${Math.round(s / 60)} min ago`;
-  else if (s >= 3600 && s < 86400) when = `${Math.round(s / 3600)} hr ago`;
-  else if (s >= 86400) when = new Date(latest).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return `Saved ${when} · on this computer`;
-}
-
+// The bottom bar only shows when it has something to say: an error, or the keys while searching.
 function renderFoot() {
+  foot.hidden = !error && !q.value.trim();
   if (error) { foot.innerHTML = `<span class="err">${esc(error)}</span>`; return; }
   if (q.value.trim()) {
     foot.innerHTML = `<span class="hint"><kbd>↑</kbd><kbd>↓</kbd> move</span><span class="hint"><kbd>↵</kbd> open</span><span class="hint"><kbd>esc</kbd> clear</span>`;
     return;
   }
-  foot.innerHTML = `<span class="ok">${svg('check')}</span><span>${esc(savedLabel())}</span>`;
+  foot.replaceChildren();
 }
 
 // ---- search ----------------------------------------------------------------------------
