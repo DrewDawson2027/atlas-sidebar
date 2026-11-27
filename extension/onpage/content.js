@@ -13,6 +13,10 @@
 //      YouTube's top bar) ignore that margin, so each one that starts left of the sidebar's
 //      edge gets a data-atlas-shift marker, and one stylesheet inside <atlas-sidebar> moves
 //      them right by the sidebar width. Full-width bars keep their right edge.
+//   3b. Parts a site places by the window's width, not the page's (a 100vw header pulled out of its
+//      column, Google's logo hanging left of a column a media query placed) land left of where the
+//      page now starts. Each is found from what it draws and moved right of the sidebar with
+//      data-atlas-shift="bleed" (BLD-84).
 //   4. Content sized to the window (width:100vw) can't shrink with the margin, so it runs past
 //      the right edge by the sidebar width. Only when such elements are the whole reason the page
 //      scrolls sideways, the same stylesheet clips sideways overflow on <body> (BLD-61). A page
@@ -58,6 +62,9 @@
   let lastWide = -1; // the scroll width last found to be the page's own, so it is not measured again
   const SHIFT = 'data-atlas-shift';
   const SHIFT_LEFT = 'data-atlas-left';
+  const SHIFT_ML = 'data-atlas-ml';
+  const SHIFT_W = 'data-atlas-w';
+  const unmark = el => { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); el.removeAttribute(SHIFT_ML); el.removeAttribute(SHIFT_W); };
   const EDGE = 24; // px: how far from the left edge a panel can sit and still count as pinned to it
 
   function normalize(value) {
@@ -203,23 +210,110 @@
 
   // A width change re-marks from scratch: with the markers off every element is measured where the
   // page drew it, so one moved under a wider sidebar is let go once the sidebar no longer covers it (BLD-62).
-  function remark() {
-    for (const el of document.querySelectorAll(`[${SHIFT}]`)) { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); }
-    if (document.body) scan(document.body);
+  function remark(withBleed = true) {
+    for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
+    if (document.body) scan(document.body, withBleed);
   }
 
-  function scan(root) {
+  // bleed() measures where the pinned bars are drawn once moved, so it runs only while the rules for the
+  // current width are on: apply() marks the bars, writes the rules, and then calls it itself.
+  function scan(root, withBleed = true) {
     if (applied <= 0 || !root || root.nodeType !== 1) return;
     mark(root);
     for (const el of root.querySelectorAll('*')) mark(el);
+    if (withBleed) bleed(root);
+  }
+
+  // --- Parts placed by the window's width (BLD-84) ----------------------------------------
+  // html's margin narrows the page, but the window keeps its width, so whatever a site places with
+  // it can land left of where the page now starts, under the sidebar: a 100vw header pulled out of
+  // its column with calc(50% - 50vw) (Reddit), or a column a media query placed for the whole
+  // window with its logo hanging left of it (Google's results). Each visible thing drawn there leads
+  // to the outermost box holding it that starts left of the edge, and if that box reaches past the
+  // edge, it moves right by the difference and is narrowed when it would then run past the window.
+  // A positioned box moves by its own left, any other by margin-left, never by transform, which would
+  // make it the box its fixed children are placed in. A box that only sits under the sidebar (an
+  // off-canvas menu), one cut off by a clipping box right of the edge (a carousel's slides) and a
+  // screen-reader-only link are left alone. Measured on the unmoved page (remark() takes every marker
+  // off first) with the pinned bars already moved, since a bar's children move with it (Reddit's header).
+  const DRAWN = new Set(['IMG', 'svg', 'VIDEO', 'CANVAS', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'IFRAME']);
+  function draws(el) {
+    if (DRAWN.has(el.tagName)) return true;
+    if (el.namespaceURI === 'http://www.w3.org/2000/svg') return false; // the svg element itself counts, not its parts
+    for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 && n.data.trim()) return true;
+    return false;
+  }
+  function bleedBox(el, edge) {
+    let top = null;
+    for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      if (a === host) return null;
+      const s = getComputedStyle(a);
+      // A pinned bar is mark()'s to move, but what its own children place by the window width (Reddit's
+      // 100vw header inside its fixed top bar) still lands under the sidebar: the bar is where to stop.
+      if (s.position === 'fixed') break;
+      if (a.hasAttribute(SHIFT)) return null; // moved already
+      if (s.clipPath !== 'none' || (s.clip && s.clip !== 'auto')) return null; // screen-reader-only
+      const b = a.getBoundingClientRect();
+      if (!b.width && !b.height) continue; // display: contents and the like
+      if (b.left < edge - 1) {
+        // A box a script slides about (a carousel's track) is where the site wants it.
+        if (s.transform !== 'none' || s.translate !== 'none') return null;
+        top = a;
+      } else if (s.overflowX !== 'visible' && b.left > edge + 1) return null; // cut off by design, by a box right of the edge
+      // A clipping box that starts where the page starts (Google's search bar) clips only because the
+      // window width pushed its child out, so it does not count.
+    }
+    return top && top.getBoundingClientRect().right > edge + 1 ? top : null;
+  }
+  function bleed(root) {
+    const edge = applied;
+    if (edge <= 0 || !root || root.nodeType !== 1 || root === host) return;
+    const boxes = new Set();
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      if (!draws(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || r.right <= 0 || r.left >= edge - 1) continue;
+      if (getComputedStyle(el).visibility === 'hidden') continue;
+      const box = bleedBox(el, edge);
+      if (box) boxes.add(box);
+    }
+    const wide = document.documentElement.clientWidth;
+    // A part that hangs left of the column it is placed against (Google's logo, absolute against its
+    // search bar) keeps its spacing when the column moves with it, so the column is what moves.
+    const by = new Map();
+    for (const box of [...boxes]) {
+      if (getComputedStyle(box).position !== 'absolute') continue;
+      const col = box.offsetParent;
+      if (!col || col === document.body || col === document.documentElement || col.hasAttribute(SHIFT)) continue;
+      if (getComputedStyle(col).position === 'fixed' || col.getBoundingClientRect().left < edge - 1) continue;
+      boxes.delete(box);
+      boxes.add(col);
+      by.set(col, Math.ceil(edge - box.getBoundingClientRect().left));
+    }
+    const outer = [...boxes].filter(b => ![...boxes].some(o => o !== b && o.contains(b)));
+    const moves = outer.map(el => {
+      const s = getComputedStyle(el);
+      const b = el.getBoundingClientRect();
+      const dx = by.get(el) ?? Math.ceil(edge - b.left);
+      if (dx <= 0 || dx > edge) return null;
+      const how = (s.position === 'absolute' || s.position === 'relative') && Number.isFinite(parseFloat(s.left))
+        ? [SHIFT_LEFT, parseFloat(s.left) + dx] : [SHIFT_ML, parseFloat(s.marginLeft) + dx];
+      // An absolute box keeps its width when its left changes (right is let go), as does one sized by
+      // the window; either is narrowed to end at the window's right edge.
+      const keep = s.position === 'absolute' || b.right + dx > wide + 1;
+      return { el, how, width: keep ? Math.min(b.width, wide - (b.left + dx)) : null };
+    }).filter(Boolean);
+    for (const { el, how, width } of moves) { // measured first, moved after, so one move never skews another's numbers
+      el.setAttribute(how[0], `${how[1]}px`);
+      if (width !== null) el.setAttribute(SHIFT_W, `${Math.max(0, Math.floor(width))}px`);
+      el.setAttribute(SHIFT, 'bleed');
+    }
   }
 
   // A marked element whose class or style changed (a header that docks back into the page, a popup
   // moved to another button) loses its marker, and scan() marks it again if it still needs one.
   function recheck(el) {
-    if (!el.hasAttribute(SHIFT)) return;
-    el.removeAttribute(SHIFT);
-    el.removeAttribute(SHIFT_LEFT);
+    if (el.hasAttribute(SHIFT)) unmark(el);
   }
 
   function shiftRules(px) {
@@ -227,6 +321,9 @@
     shiftCss.textContent = px > 0
       ? `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;max-width:none !important}`
         + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px) !important}`
+        + `[${SHIFT}="bleed"][${SHIFT_LEFT}]{left:attr(${SHIFT_LEFT} type(<length>), 0px) !important;right:auto !important}`
+        + `[${SHIFT}="bleed"][${SHIFT_ML}]{margin-left:attr(${SHIFT_ML} type(<length>), 0px) !important}`
+        + `[${SHIFT}="bleed"][${SHIFT_W}]{width:attr(${SHIFT_W} type(<length>), auto) !important;min-width:0 !important;max-width:none !important;box-sizing:border-box !important}`
         // :where() keeps it at zero specificity, so a site's own body overflow (a modal's scroll lock) wins.
         + (clipped ? ':where(body){overflow-x:clip}' : '')
       : '';
@@ -373,7 +470,7 @@
       undrawn.disconnect(); // reopening rescans and watches again
       watching.clear();
       // Hidden: take the markers off too, so the page is left exactly as it was.
-      for (const el of document.querySelectorAll(`[${SHIFT}]`)) { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); }
+      for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
       return;
     }
     attach();
@@ -381,9 +478,10 @@
     layout(s);
     setMargin(px);
     // Mark against the unshifted layout first, then turn the rules on. A resize drag scans once, when it ends.
-    if (!dragging) remark();
+    if (!dragging) remark(false);
     lastWide = -1;
     shiftRules(px);
+    if (!dragging && document.body) bleed(document.body);
     if (!dragging) fit(true);
   }
 
@@ -440,7 +538,8 @@
     if (resizeQueued || applied <= 0) return;
     resizeQueued = true;
     // The window may now be too narrow for the note beside the site, or wide enough again.
-    requestAnimationFrame(() => { resizeQueued = false; if (current) apply(current); fit(true); });
+    // Parts placed by the window's width move with it, so they are measured again (bleed()).
+    requestAnimationFrame(() => { resizeQueued = false; if (current) apply(current); if (applied > 0 && !dragging) remark(); fit(true); });
   });
   // Watches for new or restyled elements that end up pinned under the sidebar, and puts the
   // sidebar back if a single-page site rebuilds <html>'s children.

@@ -429,3 +429,32 @@ test('Add this tab joins an open project, opens a closed one beside it first, an
   const refused = await send(chrome, { type: 'atlas.projects.addTab', id: research }, sidebarIn(chrome, 'chrome://newtab/'));
   assert.equal(refused.ok, false);
 });
+
+// Hands-on test, 2026-11-26: Gmail and an NBA search were open, and the sidebar showed only
+// "New project · 1 tab", so the tabs a person has open were nowhere in it (BLD-85). The state now
+// carries this window's tabs that are in no project, in tab order, and Add this tab takes any of them.
+test('the sidebar gets this window\'s tabs that are in no project, and any of them can join a project', async () => {
+  const { chrome, service } = setup([
+    { focused: true, tabs: [
+      { url: 'https://a.com', title: 'A', group: 'r' },
+      { url: 'https://mail.google.com/', title: 'Gmail', active: true },
+      { url: 'https://www.google.com/search?q=nba', title: 'nba - Google Search' },
+      { url: 'chrome://newtab/', title: 'New Tab' },
+    ], groups: { r: { title: 'Research', color: 'blue' } } },
+    { tabs: [{ url: 'https://other-window.com', title: 'Elsewhere' }], groups: {} },
+  ]);
+  await service.syncNow();
+  const research = (await saved(chrome)).order[0];
+  const state = await send(chrome, { type: 'atlas.projects.state' }, sidebarIn(chrome, 'https://mail.google.com/'));
+  assert.deepEqual(state.loose.map(t => t.title), ['Gmail', 'nba - Google Search', 'New Tab'], 'only this window, only tabs in no project, in tab order');
+  assert.equal(state.loose[0].active, true);
+  assert.ok(!state.open[research].tabs.some(t => t.title === 'Gmail'));
+
+  const nba = state.loose[1];
+  const out = await send(chrome, { type: 'atlas.projects.addTab', id: research, tabId: nba.id }, sidebarIn(chrome, 'https://mail.google.com/'));
+  assert.equal(out.added, true);
+  const after = await send(chrome, { type: 'atlas.projects.state' }, sidebarIn(chrome, 'https://mail.google.com/'));
+  assert.deepEqual(after.loose.map(t => t.title), ['Gmail', 'New Tab']);
+  assert.ok(after.open[research].tabs.some(t => t.title === 'nba - Google Search'));
+  assert.equal([...chrome.model.tabs.values()].find(t => t.url === 'https://mail.google.com/').active, true, 'the tab you are on stays the one you see');
+});

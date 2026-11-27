@@ -179,8 +179,10 @@ export function createProjectsService({
     return pendingSnapshot;
   }
 
+  const tabRow = t => ({ id: t.id, title: t.title || t.url || t.pendingUrl || 'New tab', url: t.url || t.pendingUrl || '', favIconUrl: safeIcon(t.favIconUrl), active: Boolean(t.active), pinned: Boolean(t.pinned) });
+
   async function state(sender) {
-    const { groups, tabs } = await sharedSnapshot();
+    const { windows, groups, tabs, skip } = await sharedSnapshot();
     const model = await readModel();
     const live = await readLive();
     const open = {};
@@ -190,12 +192,18 @@ export function createProjectsService({
       open[pid] = {
         groupId: group.id,
         windowId: group.windowId,
-        tabs: tabs.filter(t => t.groupId === group.id).sort((a, b) => a.index - b.index)
-          .map(t => ({ id: t.id, title: t.title || t.url || t.pendingUrl || 'New tab', url: t.url || t.pendingUrl || '', favIconUrl: safeIcon(t.favIconUrl), active: Boolean(t.active), pinned: Boolean(t.pinned) })),
+        tabs: tabs.filter(t => t.groupId === group.id).sort((a, b) => a.index - b.index).map(tabRow),
       };
     }
+    // The window's other tabs, the ones in no project, so the sidebar shows every tab a person has
+    // open and not only the projects (BLD-85). Background-chat groups stay out, as they do of projects.
+    const inProject = new Set(Object.values(open).map(o => o.groupId));
+    const hidden = new Set(skip);
+    const win = Number.isInteger(sender?.tab?.windowId) ? sender.tab.windowId : (windows.find(w => w.focused && !w.incognito) || windows.find(w => !w.incognito))?.id;
+    const loose = tabs.filter(t => t.windowId === win && !inProject.has(t.groupId) && !hidden.has(t.groupId))
+      .sort((a, b) => a.index - b.index).map(tabRow);
     const here = sender?.tab ? { tabId: sender.tab.id, windowId: sender.tab.windowId, groupId: sender.tab.groupId ?? -1, url: sender.tab.url || '' } : null;
-    return { ok: true, model, open, here, pages: await pagesFor(model), sidebar: await sidebar(), welcome: await welcome() };
+    return { ok: true, model, open, loose, here, pages: await pagesFor(model), sidebar: await sidebar(), welcome: await welcome() };
   }
 
   // ---- opening and closing -------------------------------------------------------------
@@ -286,7 +294,7 @@ export function createProjectsService({
   // closed project with saved tabs is opened first, beside the tab, so nothing saved is lost.
   // An empty closed project becomes a new group holding just this tab. The tab stays where the
   // person is looking; a project it was in before keeps its other tabs.
-  async function addTabTo(id, tabId) {
+  async function addTabTo(id, tabId, { show = true } = {}) {
     const project = M.get(await readModel(), id) || refuse('That project is gone.');
     const tab = await api.tabs.get(intOr(tabId)).catch(() => refuse('That tab is gone.'));
     if (!/^https?:/i.test(tab.url || tab.pendingUrl || '')) refuse('Only a website tab can go in a project.');
@@ -309,7 +317,9 @@ export function createProjectsService({
         return gid;
       });
     });
-    await api.tabs.update(tab.id, { active: true }).catch(() => {});
+    // Moving a group can switch tabs; the tab you are on stays the one you see. A tab dragged in from
+    // the open tabs is not the one you are on, so it is not brought forward.
+    if (show) await api.tabs.update(tab.id, { active: true }).catch(() => {});
     await syncNow().catch(() => {});
     return { groupId, added: true };
   }
@@ -421,11 +431,13 @@ export function createProjectsService({
       await api.tabs.remove(tab.id);
       return { ok: true };
     },
-    // "Add this tab": the tab the sidebar is drawn in joins the project.
+    // "Add this tab": the tab the sidebar is drawn in joins the project, or, dragged from the
+    // sidebar's open tabs, the tab named by tabId.
     'atlas.projects.addTab': async (msg, sender) => {
       const id = projectId(msg.id);
-      if (!Number.isInteger(sender?.tab?.id)) refuse('Open a website first.');
-      return { ok: true, ...(await addTabTo(id, sender.tab.id)) };
+      const tabId = msg.tabId === undefined ? sender?.tab?.id : msg.tabId;
+      if (!Number.isInteger(tabId)) refuse('Open a website first.');
+      return { ok: true, ...(await addTabTo(id, tabId, { show: tabId === sender?.tab?.id })) };
     },
     'atlas.projects.newPage': async (msg, sender) => {
       const id = projectId(msg.id);

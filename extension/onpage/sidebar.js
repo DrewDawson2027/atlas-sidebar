@@ -230,7 +230,7 @@ function renderList() {
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
       A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
       Make one here, or <a href="#" data-act="import">bring your Arc spaces over</a>.</div>
-      <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>`;
+      <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${openTabs()}`;
     return;
   }
   const rows = all.map(p => {
@@ -253,8 +253,27 @@ function renderList() {
   const adder = editing?.kind === 'new'
     ? `<div class="inline" style="--pc:${color('blue')}"><span class="dot"></span><input data-edit="new" placeholder="Name the project" aria-label="New project name" maxlength="80"></div>`
     : `<button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>`;
-  list.innerHTML = rows.join('') + adder;
+  list.innerHTML = rows.join('') + adder + openTabs();
   focusEditor();
+}
+
+// Every tab open in this window that is in no project, below the projects, the way Arc and Edge
+// list the day's tabs under the pinned ones (BLD-85). A row switches to its tab, its x closes it,
+// and dragging it onto a project puts it there.
+function openTabs() {
+  const tabs = state?.loose || [];
+  const here = state?.here?.tabId;
+  const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(t.title)}">
+      <img class="fav" src="${esc(favicon(t.url))}" alt="">
+      <span class="ttl">${esc(t.title)}</span>
+      <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(t.title)}">${svg('x')}</button>
+    </div>`).join('');
+  const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
+  return `<section class="tabsec" aria-label="Open tabs">
+    <div class="label">Open tabs${tabs.length ? `<span class="n">${tabs.length}</span>` : ''}</div>
+    ${rows}${more}
+    <button class="addrow" type="button" data-act="newtab">${svg('plus')}New tab</button>
+  </section>`;
 }
 
 function body(p, open, here) {
@@ -379,6 +398,9 @@ function search(text) {
     if (items.length) groups.push({ p, items, open: Boolean(open) });
   }
   groups.sort((a, b) => Number(b.open) - Number(a.open));
+  const loose = (state?.loose || []).filter(t => hit(t.title) || hit(t.url))
+    .map(t => ({ kind: 'tab', loose: true, title: t.title, url: t.url, tabId: t.id, sub: `${host(t.url) || 'Chrome'} · open` }));
+  if (loose.length) groups.unshift({ p: { id: '', color: 'grey' }, label: 'Open tabs', items: loose, open: true });
   return { groups, words };
 }
 
@@ -389,7 +411,7 @@ function renderResults() {
   if (!results.length) { list.innerHTML = `<div class="noresults">Nothing matches “${esc(q.value.trim())}”.</div>`; return; }
   let i = 0;
   list.innerHTML = `<div class="rmeta">${plural(results.length, 'result')} in ${plural(groups.length, 'project')}, open tabs first</div>` +
-    groups.map(g => `<div class="rgroup" style="--pc:${color(g.p.color)}"><span class="dot"></span>${esc(nameOf(g.p))}<span class="n">${g.items.length}</span></div>` +
+    groups.map(g => `<div class="rgroup" style="--pc:${color(g.p.color)}"><span class="dot"></span>${esc(g.label || nameOf(g.p))}<span class="n">${g.items.length}</span></div>` +
       g.items.map(r => {
         const n = i++;
         const icon = r.kind === 'page' ? svg('doc') : `<img class="fav" src="${esc(favicon(r.url))}" alt="">`;
@@ -401,7 +423,8 @@ function renderResults() {
 
 async function openResult(r) {
   if (!r) return;
-  if (r.kind === 'tab') await send('atlas.projects.activateTab', { tabId: r.tabId });
+  if (r.kind === 'tab' && r.loose) await chrome.tabs.update(r.tabId, { active: true });
+  else if (r.kind === 'tab') await send('atlas.projects.activateTab', { tabId: r.tabId });
   else if (r.kind === 'page') {
     // Found by a line inside it: the Page opens at that line.
     if (r.blockId) await chrome.storage.local.set({ [`atlas.pageLast.${r.pageId}`]: r.blockId }).catch(() => {});
@@ -551,6 +574,9 @@ async function act(el, event) {
     case 'tab': await send('atlas.projects.activateTab', { tabId: Number(el.dataset.tab) }); return;
     case 'closetab': event.stopPropagation(); await send('atlas.projects.closeTab', { tabId: Number(el.dataset.tab) }); return;
     case 'openproj': await send('atlas.projects.open', { id }); return;
+    case 'ltab': await chrome.tabs.update(Number(el.dataset.tab), { active: true }); return;
+    case 'lclose': event.stopPropagation(); await chrome.tabs.remove(Number(el.dataset.tab)); return;
+    case 'newtab': await chrome.tabs.create({}); return;
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
     case 'newpage': await send('atlas.projects.newPage', { id, inPlace: true }); return;
@@ -675,6 +701,44 @@ function endDrag() {
   if (renderAfterDrag) { renderAfterDrag = false; render(); }
 }
 list.addEventListener('dragend', endDrag);
+
+// An open tab dragged onto a project joins it (BLD-85). The project under the pointer is outlined.
+const TAB_TYPE = 'application/x-atlas-tab';
+let dropProj = null;
+function markDrop(section) {
+  if (dropProj === section) return;
+  dropProj?.classList.remove('drop');
+  dropProj = section;
+  dropProj?.classList.add('drop');
+}
+list.addEventListener('dragstart', event => {
+  const row = event.target.closest?.('.trow.loose');
+  if (!row) return;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData(TAB_TYPE, row.dataset.tab);
+  event.dataTransfer.setData('text/plain', row.title);
+});
+list.addEventListener('dragover', event => {
+  if (!event.dataTransfer.types.includes(TAB_TYPE)) return;
+  const section = event.target.closest?.('section.proj');
+  markDrop(section);
+  if (!section) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+});
+list.addEventListener('dragleave', event => { if (!list.contains(event.relatedTarget)) markDrop(null); });
+list.addEventListener('drop', event => {
+  if (!event.dataTransfer.types.includes(TAB_TYPE)) return;
+  const section = event.target.closest?.('section.proj');
+  markDrop(null);
+  if (!section) return;
+  event.preventDefault();
+  const id = section.dataset.proj;
+  const tabId = Number(event.dataTransfer.getData(TAB_TYPE));
+  expanded[id] = true; saveExpanded();
+  void send('atlas.projects.addTab', { id, tabId }).catch(() => {}).finally(() => soon(0));
+});
+list.addEventListener('dragend', () => markDrop(null));
 
 // ---- live updates ----------------------------------------------------------------------
 

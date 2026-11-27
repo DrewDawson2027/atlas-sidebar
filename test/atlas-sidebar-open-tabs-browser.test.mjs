@@ -1,0 +1,83 @@
+// Hands-on test, 2026-11-26: Gmail and an NBA search were open beside a project's tab, and the
+// sidebar showed only "New project · 1 tab", so the tabs a person has open were nowhere in it
+// (BLD-85). In a real Chromium with the extension: the sidebar lists this window's tabs that are
+// in no project under "Open tabs", a click switches to one, its x closes it, "New tab" opens one,
+// search finds them, and a tab that joins a project leaves the list. Skipped when puppeteer-core or
+// the browser is not installed.
+import http from 'node:http';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { skip, sleep, withExtension } from './atlas-pages-headless.mjs';
+
+function site() {
+  const server = http.createServer((req, res) => {
+    const name = req.url.slice(1) || 'home';
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><html><head><title>${name} - Site</title></head><body><h1>${name}</h1></body></html>`);
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+async function until(check, ms = 6000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const value = await check(); if (value) return value; }
+  return check();
+}
+const sidebarFrame = page => page.frames().find(f => /\/onpage\/sidebar\.html/.test(f.url()));
+const openTabs = frame => frame.$$eval('.tabsec .trow .ttl', els => els.map(el => el.textContent)).catch(() => []);
+
+test('the sidebar lists the open tabs that are in no project, and they switch, close and search', { skip, timeout: 90_000 }, async () => {
+  const server = await site();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await withExtension(async ({ browser, seed }) => {
+      await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 300, note: null, noteWidth: 400 } }));
+      const lisbon = await browser.newPage();
+      await lisbon.goto(`${base}/lisbon`);
+      let frame = await until(() => sidebarFrame(lisbon));
+      await frame.waitForSelector('[data-act="new"]');
+      await frame.click('[data-act="new"]');
+      await frame.waitForSelector('input[data-edit="new"]');
+      await frame.type('input[data-edit="new"]', 'Trip');
+      await lisbon.keyboard.press('Enter');
+      await until(() => seed.evaluate(async u => (await chrome.tabs.query({ url: `${u}*` }))[0]?.groupId >= 0, `${base}/lisbon`));
+      await seed.close();
+
+      const mail = await browser.newPage();
+      await mail.goto(`${base}/gmail`);
+      const nba = await browser.newPage();
+      await nba.goto(`${base}/nba`);
+      frame = await until(() => sidebarFrame(nba));
+      const listed = await until(async () => { const v = await openTabs(frame); return v.includes('gmail - Site') && v.includes('nba - Site') ? v : null; }) || await openTabs(frame);
+      assert.ok(listed.includes('gmail - Site') && listed.includes('nba - Site'), `both loose tabs are listed: ${listed}`);
+      assert.ok(!listed.includes('lisbon - Site'), 'the project tab is under its project, not here');
+      assert.equal(await frame.$eval('.tabsec .trow.active .ttl', el => el.textContent), 'nba - Site', 'the tab you are on is marked');
+
+      // A click switches to the tab.
+      await frame.$$eval('.tabsec .trow', rows => rows.find(r => r.title === 'gmail - Site').click());
+      assert.ok(await until(() => mail.evaluate(() => document.visibilityState === 'visible')), 'Gmail is now the tab you see');
+
+      // Search finds an open tab.
+      const mailFrame = await until(() => sidebarFrame(mail));
+      await mailFrame.waitForSelector('#q');
+      await mailFrame.type('#q', 'nba');
+      const hit = await until(() => mailFrame.$$eval('.rrow .rt', els => els.map(e => e.textContent)).then(v => v.includes('nba - Site') ? v : null).catch(() => null));
+      assert.ok(hit, 'search lists the open tab');
+      await mailFrame.$eval('#clear', el => el.click());
+
+      // Its x closes it.
+      const before = (await browser.pages()).length;
+      await mailFrame.$$eval('.tabsec .trow', rows => rows.find(r => r.title === 'nba - Site').querySelector('[data-act="lclose"]').click());
+      assert.ok(await until(async () => (await browser.pages()).length === before - 1), 'the tab closed');
+      assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('nba - Site')), 'and left the list');
+
+      // New tab opens one.
+      await mailFrame.$eval('.tabsec [data-act="newtab"]', el => el.click());
+      assert.ok(await until(async () => (await browser.pages()).length === before), 'New tab opened a tab');
+
+      // A tab that joins a project leaves the open tabs.
+      await mailFrame.$$eval('[data-act="addtab"]', els => els[0]?.click());
+      assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('gmail - Site')), 'Gmail joined the project and left the list');
+    });
+  } finally {
+    server.close();
+  }
+});
