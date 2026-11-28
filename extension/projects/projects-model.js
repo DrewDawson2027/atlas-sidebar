@@ -34,9 +34,9 @@ export const SIDEBAR_MAX = 480;
 export const SIDEBAR_DEFAULT = 240;
 export const STRIP_WIDTH = 52;
 // The note panel: one Page written beside the site, next to the rail.
-export const NOTE_MIN = 300;
+export const NOTE_MIN = 260;
 export const NOTE_MAX = 720;
-export const NOTE_DEFAULT = 340;
+export const NOTE_DEFAULT = 300;
 const NOTE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -325,7 +325,7 @@ export function normalizeSidebar(value) {
   const width = Number.isFinite(value?.width) ? Math.round(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, value.width))) : SIDEBAR_DEFAULT;
   const note = typeof value?.note === 'string' && NOTE_ID.test(value.note) ? value.note : null;
   const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
-  return { shown: value?.shown !== false, folded: value?.folded === true, width, note, noteWidth };
+  return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth };
 }
 
 // Pixels the sidebar takes from the page.

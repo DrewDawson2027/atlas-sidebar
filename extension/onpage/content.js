@@ -41,9 +41,10 @@
   const DEFAULT = 240;
   const STRIP = 52;
   // The note panel: a Page written beside the site, between the rail and the site (Drew, 2026-11-20).
-  const NOTE_MIN = 300;
+  const NOTE_MIN = 260;
   const NOTE_MAX = 720;
-  const NOTE_DEFAULT = 340;
+  // 300 by default (Drew, 2026-11-28: 340 still looked too thick beside the site).
+  const NOTE_DEFAULT = 300;
   // Below this many pixels left for the site, an open note floats over the site's left edge
   // instead of pushing it: sites pick their layout from the whole window's width, so a site
   // squeezed far below it wraps and overlaps (BLD-74). The rail itself always pushes.
@@ -80,12 +81,20 @@
     const width = Number.isFinite(value?.width) ? Math.round(Math.max(MIN, Math.min(MAX, value.width))) : DEFAULT;
     const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
     const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
-    return { shown: value?.shown !== false, folded: value?.folded === true, width, note, noteWidth };
+    // The list starts as its strip and opens on hover (Drew, 2026-11-28); someone who pins it open
+    // has folded: false saved.
+    return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth };
   }
   // With a note open on a site, the project list tucks to its 52px strip whenever the full rail would
   // leave the site too little room, so the note sits beside the site instead of over it. The strip's
   // unfold button keeps the list wide for this note (keepWide), and the note then floats.
   let keepWide = false;
+  // Until the sidebar page has loaded, the frame still holds a blank page of the site's own origin,
+  // and a message for the extension's origin would only log a warning; the load handler sends it.
+  let frameReady = false;
+  // Peek: the pointer rests on the strip and the full list slides out over the site, the way Edge's
+  // collapsed tabs do; the site does not move, and the list goes back when the pointer leaves.
+  let peek = false;
   let sentTuck = null;
   const tucks = s => !OWN && Boolean(s.note) && !s.folded && !keepWide && window.innerWidth - s.width - s.noteWidth < SITE_MIN;
   const rail = s => (s.folded || tucks(s) ? STRIP : s.width);
@@ -102,6 +111,7 @@
       :host { all: initial; }
       [hidden] { display: none !important; } /* the iframe rule below sets display, which would beat the hidden attribute */
       iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; color-scheme: light dark; background: transparent; }
+      iframe.peek { z-index: 2; box-shadow: 10px 0 28px rgba(0, 0, 0, .18), 2px 0 6px rgba(0, 0, 0, .1); }
       iframe.note { background: Canvas; border-right: 1px solid rgba(127, 127, 127, .28); box-sizing: border-box; }
       iframe.note.floating { box-shadow: 14px 0 36px rgba(0, 0, 0, .22), 3px 0 8px rgba(0, 0, 0, .12); border-right-color: rgba(127, 127, 127, .45); }
       .grip { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
@@ -111,7 +121,7 @@
     frame = document.createElement('iframe');
     frame.src = chrome.runtime.getURL('onpage/sidebar.html');
     // A reloaded sidebar page starts wide: tell it again.
-    frame.addEventListener('load', () => { sentTuck = null; if (current) tellTuck(tucks(current)); });
+    frame.addEventListener('load', () => { frameReady = true; sentTuck = null; if (current) tellTuck(tucks(current)); });
     frame.title = 'Atlas sidebar';
     frame.setAttribute('allowtransparency', 'true');
     handle = document.createElement('div');
@@ -138,19 +148,21 @@
   // only when the page id changes, so a resize never reloads what is being typed.
   // The sidebar page draws itself as the strip while tucked; it is told, since it cannot see the window.
   function tellTuck(on) {
-    if (on === sentTuck || !frame?.contentWindow) return;
+    if (on === sentTuck || !frameReady || !frame?.contentWindow) return;
     sentTuck = on;
     frame.contentWindow.postMessage({ atlasTucked: on }, new URL(chrome.runtime.getURL('')).origin);
   }
 
   function layout(s) {
     const r = rail(s);
-    frame.style.width = `${r}px`;
+    const fw = peek && r < s.width ? s.width : r;
+    frame.style.width = `${fw}px`;
+    frame.classList.toggle('peek', fw > r);
     handle.style.left = `${r - 3}px`;
     handle.hidden = s.folded || tucks(s);
     tellTuck(tucks(s));
     const open = Boolean(s.note);
-    host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');
+    host.style.setProperty('width', `${Math.max(fw, r + (open ? s.noteWidth : 0))}px`, 'important');
     noteFrame.classList.toggle('floating', floats(s));
     noteFrame.hidden = !open;
     noteGrip.hidden = !open;
@@ -552,9 +564,26 @@
     });
   }
 
-  // Only the sidebar's own frame can ask to keep the list wide; a message from the page is ignored.
+  // A pointer leaving an iframe does not always tell the page inside it, so the site says so: the
+  // first move over the site while the list is out tells the sidebar, which puts it back unless
+  // you are typing in it.
+  let toldOut = false;
+  window.addEventListener('mousemove', () => {
+    if (!peek || toldOut || !frameReady || !frame?.contentWindow) return;
+    toldOut = true;
+    frame.contentWindow.postMessage({ atlasPointerOut: true }, new URL(chrome.runtime.getURL('')).origin);
+  }, { capture: true, passive: true });
+
+  // Only the sidebar's own frame can ask to peek or to keep the list wide; a message from the page is ignored.
   window.addEventListener('message', event => {
-    if (!frame || event.source !== frame.contentWindow || event.data?.atlasKeepWide !== true || !current) return;
+    if (!frame || event.source !== frame.contentWindow || !current) return;
+    if (typeof event.data?.atlasPeek === 'boolean') {
+      peek = event.data.atlasPeek;
+      toldOut = false;
+      if (host?.isConnected && applied > 0) layout(current);
+      return;
+    }
+    if (event.data?.atlasKeepWide !== true) return;
     keepWide = true;
     applied = -1;
     apply(current);

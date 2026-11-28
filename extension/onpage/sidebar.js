@@ -132,8 +132,46 @@ function soon(ms = 150) { clearTimeout(timer); timer = setTimeout(refresh, ms); 
 
 // Tucked: the page told us the list is drawn as the strip so an open note fits beside the site.
 let tucked = false;
-const narrow = () => sidebar.folded || tucked;
+// Peek: resting the pointer on the strip slides the full list out over the site (content.js widens
+// the frame without moving the site); it goes back when the pointer leaves, unless you are typing.
+let peek = false;
+let peekTimer = 0;
+let inside = false;
+const narrow = () => (sidebar.folded || tucked) && !peek;
+const typing = () => document.activeElement === q || document.activeElement === note || Boolean(q.value.trim()) || Boolean(document.querySelector('.menu'));
+function setPeek(on) {
+  clearTimeout(peekTimer);
+  peekTimer = 0;
+  if (on === peek || (on && !(sidebar.folded || tucked))) return;
+  peek = on;
+  document.body.classList.toggle('peek', on);
+  // Widen the frame before drawing the list into it, and draw the strip before narrowing it.
+  if (on) { window.parent.postMessage({ atlasPeek: true }, '*'); render(); }
+  else { render(); window.parent.postMessage({ atlasPeek: false }, '*'); }
+}
+// When the pointer jumps out over the site, this frame is not told, and redrawing the strip makes
+// Chrome replay a move at the old spot. So after the site says the pointer left, only a move to a new
+// spot counts as coming back (away).
+let away = false;
+let lastX = -1;
+let lastY = -1;
+document.addEventListener('mousemove', event => {
+  if (away && event.clientX === lastX && event.clientY === lastY) return;
+  away = false;
+  lastX = event.clientX; lastY = event.clientY;
+}, { capture: true });
+strip.addEventListener('mousemove', () => {
+  if (away || peek || peekTimer) return;
+  peekTimer = setTimeout(() => { peekTimer = 0; if (!away) setPeek(true); }, 250);
+});
+strip.addEventListener('mouseleave', () => { if (!peek) { clearTimeout(peekTimer); peekTimer = 0; } });
+document.documentElement.addEventListener('mouseenter', () => { inside = true; });
+document.documentElement.addEventListener('mouseleave', () => { inside = false; away = true; if (peek && !typing()) setPeek(false); else { clearTimeout(peekTimer); peekTimer = 0; } });
+// Typing in a peeked list keeps it out; once the field lets go and the pointer is gone, it goes back.
+document.addEventListener('focusout', () => setTimeout(() => { if (peek && !inside && !typing()) setPeek(false); }, 0));
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && peek && !q.value.trim()) setPeek(false); });
 window.addEventListener('message', event => {
+  if (event.source === window.parent && event.data?.atlasPointerOut === true) { inside = false; away = true; if (peek && !typing()) setPeek(false); return; }
   if (event.source !== window.parent || typeof event.data?.atlasTucked !== 'boolean' || event.data.atlasTucked === tucked) return;
   tucked = event.data.atlasTucked;
   render();
@@ -145,6 +183,9 @@ function render() {
   // the slot, so wait until the drag ends.
   if (dragId) { renderAfterDrag = true; return; }
   document.body.classList.toggle('folded', narrow());
+  const fold = $('#fold');
+  const pin = peek ? 'Keep the sidebar open' : 'Fold the sidebar';
+  if (fold.title !== pin) { fold.title = pin; fold.setAttribute('aria-label', pin); }
   renderStrip();
   if (q.value.trim()) renderResults(); else renderList();
   renderQuick();
@@ -186,11 +227,11 @@ function renderRecall() {
   recallBox.hidden = !note;
   if (recallBox.hidden) { recallBox.replaceChildren(); return; }
   const more = notes.length - 1;
-  recallBox.innerHTML = `<div class="rh">From your notes</div>
-    <p class="rsub">You wrote about this site ${esc(whenWritten(note.updatedAt))} in ${esc(note.title)}:</p>
-    <q class="rquote">${esc(quoteOf(note.text))}</q>
-    <div class="ract"><button type="button" class="ropen" data-act="recall" data-page="${esc(note.pageId)}" data-block="${esc(note.blockId)}">Open the note</button>${more > 0 ? `<span class="rmore">${more} more ${more === 1 ? 'line' : 'lines'} about this site</span>` : ''}</div>`;
+  // One quiet line, not a card (Drew, 2026-11-28): the quote and when it was written are its tooltip.
+  recallBox.innerHTML = `<button type="button" class="ropen" data-act="recall" data-page="${esc(note.pageId)}" data-block="${esc(note.blockId)}"
+      title="${esc(recallTip(note))}">${svg('doc')}<span class="rt">Your note in <b>${esc(note.title)}</b></span>${more > 0 ? `<span class="rmore">+${more}</span>` : ''}</button>`;
 }
+const recallTip = n => `You wrote about this site ${whenWritten(n.updatedAt)}: “${quoteOf(n.text)}”`;
 async function openRecall(pageId, blockId) {
   // The Page opens at the quoted line (it lands on its last line, page.js landOnLastLine).
   if (blockId) await chrome.storage.local.set({ [`atlas.pageLast.${pageId}`]: blockId }).catch(() => {});
@@ -343,7 +384,16 @@ function renderStrip() {
     <hr>
     ${projects().map(p => `<button class="pbtn${p.id === here ? ' here' : ''}${openOf(p.id) ? '' : ' closed'}" type="button" style="--pc:${color(p.color)}"
         data-act="openproj" data-id="${p.id}" title="${esc(nameOf(p))}" aria-label="${esc(nameOf(p))}"><span class="dot"></span></button>`).join('')}
-    <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>`;
+    <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
+    ${stripRecall()}`;
+}
+
+// On the strip, a note about this site is one small marked icon at the bottom.
+function stripRecall() {
+  const n = recallNotes()[0];
+  if (!n) return '';
+  const tip = `Your note in ${n.title}. ${recallTip(n)}`;
+  return `<button class="iconbtn rnote" type="button" data-act="recall" data-page="${esc(n.pageId)}" data-block="${esc(n.blockId)}" title="${esc(tip)}" aria-label="${esc(tip)}">${svg('doc')}<span class="rdot"></span></button>`;
 }
 
 // "New project", or "New project 2" and so on when that name is taken.
@@ -621,8 +671,8 @@ async function act(el, event) {
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
     case 'recall': await openRecall(el.dataset.page, el.dataset.block); return;
     // Tucked (not folded by hand): widen just this tab, for this note.
-    case 'unfold': if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); return;
-    case 'searchfold': if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); setTimeout(() => q.focus(), 60); return;
+    case 'unfold': setPeek(false); if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); return;
+    case 'searchfold': setPeek(true); setTimeout(() => q.focus(), 60); return;
     // The folded strip is too narrow to type in, so "+" adds a project at once and stays folded;
     // it can be renamed from its menu once the sidebar is open.
     case 'newfold': await send('atlas.projects.create', { title: freshName(), open: false, withTab: Boolean(hereSite()) && !hereId() }); soon(0); return;
@@ -648,7 +698,11 @@ document.addEventListener('keydown', event => {
     void moveProject(row.dataset.id, to, true);
   }
 });
-$('#fold').addEventListener('click', () => { void send('atlas.sidebar.set', { folded: true }).catch(() => {}); });
+// While peeking, this button keeps the list open (pins it); otherwise it folds it to the strip.
+$('#fold').addEventListener('click', () => {
+  if (peek) { const keep = tucked && !sidebar.folded; setPeek(false); if (keep) window.parent.postMessage({ atlasKeepWide: true }, '*'); else void send('atlas.sidebar.set', { folded: false }).catch(() => {}); return; }
+  void send('atlas.sidebar.set', { folded: true }).catch(() => {});
+});
 
 // ---- drag to reorder -------------------------------------------------------------------
 
@@ -786,7 +840,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const noteChanged = next.note !== sidebar.note;
     sidebar = next;
     if (foldChanged) render();
-    if (noteChanged) renderRecall();
+    if (noteChanged) { renderRecall(); renderStrip(); }
   }
   if (changes[STORAGE_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
 });

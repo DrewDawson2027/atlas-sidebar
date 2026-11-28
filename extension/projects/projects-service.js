@@ -672,11 +672,17 @@ export function initProjectsBackground({ settle } = {}) {
 }
 export async function narrowOldDefaults(storage = chrome.storage.local) {
   const KEY = 'atlas.sidebar';
-  const stored = (await storage.get(KEY))[KEY];
-  if (!stored || typeof stored !== 'object') return;
+  const ONCE = 'atlas.sidebar.layout';
+  const got = await storage.get([KEY, ONCE]);
+  const stored = got[KEY];
+  if (!stored || typeof stored !== 'object') { await storage.set({ [ONCE]: 2 }); return; }
   const next = { ...stored };
   if (stored.width === 300) next.width = M.SIDEBAR_DEFAULT;
-  if (stored.noteWidth === 400) next.noteWidth = M.NOTE_DEFAULT;
-  if (next.width !== stored.width || next.noteWidth !== stored.noteWidth) await storage.set({ [KEY]: next });
+  if (stored.noteWidth === 400 || stored.noteWidth === 340) next.noteWidth = M.NOTE_DEFAULT;
+  // 2026-11-28: the list starts as its strip and opens on hover. Moved over once, so someone who
+  // pins it open afterwards keeps it open through later updates.
+  if ((got[ONCE] || 0) < 2) next.folded = true;
+  const changed = next.width !== stored.width || next.noteWidth !== stored.noteWidth || next.folded !== stored.folded;
+  await storage.set(changed ? { [KEY]: next, [ONCE]: 2 } : { [ONCE]: 2 });
 }
 export const toggleSidebar = () => (service ? service.toggleSidebar() : Promise.resolve(false));

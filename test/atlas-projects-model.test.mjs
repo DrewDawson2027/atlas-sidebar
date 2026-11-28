@@ -201,13 +201,14 @@ test('restorePlan: ask offers, all brings back, none brings nothing; per-project
 });
 
 test('sidebar settings clamp width and compute the space taken from the page', () => {
-  assert.deepEqual(M.normalizeSidebar(undefined), { shown: true, folded: false, width: M.SIDEBAR_DEFAULT, note: null, noteWidth: M.NOTE_DEFAULT });
+  assert.deepEqual(M.normalizeSidebar(undefined), { shown: true, folded: true, width: M.SIDEBAR_DEFAULT, note: null, noteWidth: M.NOTE_DEFAULT });
   assert.equal(M.normalizeSidebar({ width: 10 }).width, M.SIDEBAR_MIN);
   assert.equal(M.normalizeSidebar({ width: 9999 }).width, M.SIDEBAR_MAX);
   assert.equal(M.normalizeSidebar({ width: 333.6 }).width, 334);
   assert.equal(M.sidebarSpace({ shown: false, width: 300 }), 0);
   assert.equal(M.sidebarSpace({ folded: true, width: 300 }), M.STRIP_WIDTH);
-  assert.equal(M.sidebarSpace({ width: 320 }), 320);
+  assert.equal(M.sidebarSpace({ width: 320 }), M.STRIP_WIDTH, 'the strip by default');
+  assert.equal(M.sidebarSpace({ folded: false, width: 320 }), 320, 'pinned open');
 });
 
 // The open note sits beside the rail (left of the site), so the site gives up both widths and
@@ -217,7 +218,7 @@ test('an open note keeps a page id and a clamped width, and the site gives up it
   assert.equal(M.normalizeSidebar({ note: '../x' }).note, null, 'only a page id');
   assert.equal(M.normalizeSidebar({ note: 'page-ab12', noteWidth: 10 }).noteWidth, M.NOTE_MIN);
   assert.equal(M.normalizeSidebar({ note: 'page-ab12', noteWidth: 9999 }).noteWidth, M.NOTE_MAX);
-  assert.equal(M.sidebarSpace({ width: 300, note: 'page-ab12', noteWidth: 400 }), 700);
+  assert.equal(M.sidebarSpace({ folded: false, width: 300, note: 'page-ab12', noteWidth: 400 }), 700);
   assert.equal(M.sidebarSpace({ folded: true, note: 'page-ab12', noteWidth: 400 }), M.STRIP_WIDTH + 400);
   assert.equal(M.sidebarSpace({ shown: false, note: 'page-ab12', noteWidth: 400 }), 0);
 });

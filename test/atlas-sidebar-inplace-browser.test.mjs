@@ -16,6 +16,8 @@ const projectTitles = async tab => {
 
 test('sidebar: New project, the folded "+" and a Page row open no tab', { skip }, () => withExtension(async ({ browser, base, seed }) => {
   const sidebarUrl = base.replace('/pages/page.html', '/onpage/sidebar.html');
+  // Pinned open (the list starts as its strip since 2026-11-28).
+  await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 280 } }));
   const side = await browser.newPage();
   const errors = [];
   side.on('pageerror', error => errors.push(error.message));
