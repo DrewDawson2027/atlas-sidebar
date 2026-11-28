@@ -32,6 +32,32 @@ function place(panel, { anchor, point, side = 'below' }) {
   panel.style.top = `${top}px`;
 }
 
+// One set of line icons for the kinds of block, shared by the "/" menu and "Add a block", drawn
+// with SVG calls (never innerHTML) in the same 1.75 stroke as the rest of Atlas.
+const BLOCK_ICON_PATHS = Object.freeze({
+  para: [['path', { d: 'M5 6h14M12 6v13' }]],
+  heading: [['path', { d: 'M6 5v14M18 5v14M6 12h12' }]],
+  todo: [['rect', { x: 4, y: 4, width: 16, height: 16, rx: 3 }], ['path', { d: 'M8.5 12.5l2.5 2.5 4.5-5' }]],
+  bullet: [['circle', { cx: 5.5, cy: 7, r: 1.2 }], ['circle', { cx: 5.5, cy: 12, r: 1.2 }], ['circle', { cx: 5.5, cy: 17, r: 1.2 }], ['path', { d: 'M10 7h10M10 12h10M10 17h10' }]],
+  table: [['rect', { x: 3.5, y: 5, width: 17, height: 14, rx: 2 }], ['path', { d: 'M3.5 10h17M9.5 10v9' }]],
+  image: [['rect', { x: 3.5, y: 5, width: 17, height: 14, rx: 2 }], ['circle', { cx: 9, cy: 10, r: 1.6 }], ['path', { d: 'M20.5 16l-5-5-8 8' }]],
+  callout: [['path', { d: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z' }]],
+  divider: [['path', { d: 'M4 12h16' }]]
+});
+export function blockIcon(kind) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'bi');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of BLOCK_ICON_PATHS[kind] || []) {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.append(node);
+  }
+  return svg;
+}
+
 export function closeOverlay({ restore = true } = {}) {
   if (!open) return;
   const current = open;
@@ -84,6 +110,7 @@ function buildMenu(items, state, depth) {
     row.tabIndex = -1;
     if (item.radio) row.setAttribute('aria-checked', item.checked ? 'true' : 'false');
     if (item.disabled) row.setAttribute('aria-disabled', 'true');
+    if (item.icon) row.append(item.icon);
     row.append(el('span', 'ml', item.label));
     if (item.checked && !item.radio) row.append(el('span', 'k', '✓'));
     if (item.hint) row.append(el('span', 'k', item.hint));

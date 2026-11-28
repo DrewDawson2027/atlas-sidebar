@@ -9,7 +9,7 @@ import * as Model from './pages-model.js';
 import * as Store from './pages-store.js';
 import * as Rail from '../native-rail/rail-model.js';
 import * as Themes from '../themes/themes.js';
-import { el, openMenu, openPopover, closeOverlay, overlayOpen, toast, confirmDialog, announce } from './page-ui.js';
+import { el, openMenu, openPopover, closeOverlay, overlayOpen, toast, confirmDialog, announce, blockIcon } from './page-ui.js';
 import { renderTable } from './page-table.js';
 import { renderText, renderList, nameField, caretToEnd } from './page-blocks.js';
 import * as Rich from './page-rich.js';
@@ -511,7 +511,7 @@ function pageMenu(anchor) {
     anchor, label: 'Page options', restore: () => byFk('page-menu'),
     items: [
       { label: 'Rename page', restore: false, run: () => { const node = byFk('title'); node?.focus(); const range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range); } },
-      { label: 'Change icon', restore: false, run: () => iconPicker(byFk('icon')) },
+      { label: state.doc.emoji ? 'Change icon' : 'Add icon', restore: false, run: () => iconPicker(byFk('icon')) },
       { label: state.doc.cover ? 'Change cover' : 'Add cover', restore: false, run: () => coverPicker(byFk('cover')) },
       'divider',
       ...folderMenuItems(),
@@ -548,7 +548,8 @@ function showDeleted() {
   undo.addEventListener('click', async () => {
     await revive(await Store.restorePage(chrome.runtime, storage, state.deletedDoc));
   });
-  const close = el('button', 'btn link quiet', 'Close tab');
+  // In the note panel beside a website, "close" means the panel: the tab is the website's.
+  const close = el('button', 'btn link quiet', EMBED ? 'Close' : 'Close tab');
   close.type = 'button';
   close.addEventListener('click', closeTab);
   const actions = el('div', 'actions');
@@ -577,13 +578,14 @@ function showMissing(message) {
   home.type = 'button';
   home.dataset.action = 'go-home';
   home.addEventListener('click', goHome);
-  const close = el('button', 'btn link quiet', 'Close tab');
+  const close = el('button', 'btn link quiet', EMBED ? 'Close' : 'Close tab');
   close.type = 'button';
   close.addEventListener('click', closeTab);
   const actions = el('div', 'actions');
-  actions.append(home, close);
+  // The note panel has no Home of its own, only Close.
+  if (EMBED) actions.append(close); else actions.append(home, close);
   $('content').replaceChildren(wrapState('This page isn’t here', message, actions));
-  home.focus({ focusVisible: false });
+  (EMBED ? close : home).focus({ focusVisible: false });
 }
 
 function wrapState(heading, text, actions) {
@@ -592,11 +594,19 @@ function wrapState(heading, text, actions) {
   return box;
 }
 
+// In the note panel, the current tab is the website the panel sits on: closing or sending it
+// Home would throw away the person's page, so both only close the panel there.
+function closePanel() {
+  void chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', note: null }).catch(() => {});
+}
+
 function goHome() {
+  if (EMBED) { closePanel(); return; }
   chrome.tabs.getCurrent().then(tab => chrome.tabs.update(tab.id, { url: 'chrome://newtab/' })).catch(() => window.close());
 }
 
 function closeTab() {
+  if (EMBED) { closePanel(); return; }
   chrome.tabs.getCurrent().then(tab => (tab ? chrome.tabs.remove(tab.id) : window.close()), () => window.close());
 }
 
@@ -655,11 +665,11 @@ function addBlockMenu(anchor) {
     if (rich) Rich.focusLine(ids.block, 0);
     else if ('title' in block) ctx.renameBlock(ids.block);
   };
-  // The same blocks, in the same order, as the "/" menu, plus the two older named blocks.
-  const kinds = [...Rich.SLASH_ITEMS.map(item => item.kind), 'text', 'list'];
+  // Exactly the "/" menu: the same blocks, order, names and icons. The older Notes and Checklist
+  // blocks still open in Pages that have them, but new ones are Text and To-do list.
   openMenu({
     anchor, label: 'Add a block', restore: () => byFk('add-block'),
-    items: kinds.map(kind => ({ label: Model.BLOCK_LABEL[kind], hint: Model.BLOCK_GLYPH[kind], restore: false, run: () => add(kind) }))
+    items: Rich.SLASH_ITEMS.map(item => ({ label: item.label, icon: blockIcon(item.kind), restore: false, run: () => add(item.kind) }))
   });
 }
 
@@ -876,7 +886,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 function folderMenuItems() {
-  if (!folder.handle) return [{ label: 'Save pages to a folder…', run: () => void chooseFolder() }];
+  if (!folder.handle) return [{ label: 'Save Pages to this computer…', run: () => void chooseFolder() }];
   return [
     { label: 'Change notes folder…', run: () => void chooseFolder() },
     { label: 'Stop saving to folder', run: () => void stopFolder() }

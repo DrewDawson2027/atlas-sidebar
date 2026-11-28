@@ -296,11 +296,23 @@ export function siteNames(host) {
   return names;
 }
 
-export async function notesForDomain(storage, host, { limit = 3 } = {}) {
+// A link to one page of a site (en.wikipedia.org/wiki/Lisbon) is about that page, not the whole
+// site, so with the page's own address (`url`) it only counts there. A link to a site's front page,
+// or the site named in writing, still counts anywhere on the site.
+function pageKey(href) {
+  try { const u = new URL(href); return `${bareHost(u.hostname)}${u.pathname.replace(/\/+$/, '')}${u.hostname.endsWith('youtube.com') && u.searchParams.get('v') ? `?v=${u.searchParams.get('v')}` : ''}`; } catch { return ''; }
+}
+function deepLink(href) {
+  try { const u = new URL(href); return u.pathname.replace(/\/+$/, '') !== '' || (u.hostname.endsWith('youtube.com') && u.searchParams.has('v')); } catch { return false; }
+}
+
+export async function notesForDomain(storage, host, { limit = 3, url = '' } = {}) {
   const site = bareHost(host);
   if (!site || !site.includes('.')) return [];
   const names = siteNames(site);
   const known = new Set(names);
+  const here = url ? pageKey(url) : '';
+  const linksHere = href => known.has(hostOf(href)) && (!here || !deepLink(href) || pageKey(href) === here);
   const named = new RegExp(`(?<![\\w.-])(?:www\\.)?(?:${names.map(escapeRe).join('|')})(?![\\w-]|\\.[a-z])`, 'i');
   const keys = typeof storage.getKeys === 'function'
     ? (await storage.getKeys()).filter(key => key.startsWith(PAGE_PREFIX))
@@ -321,14 +333,17 @@ export async function notesForDomain(storage, host, { limit = 3 } = {}) {
       if (out.length >= limit) return out;
       if (Array.isArray(block.runs)) {
         const text = runsText(block.runs);
-        if (block.runs.some(run => run.href && known.has(hostOf(run.href))) || named.test(text)) push(id, doc, block.id, text);
+        const linked = block.runs.filter(run => run.href && known.has(hostOf(run.href)));
+        // The words of the line, without the link labels, decide whether it names the site in writing.
+        const said = runsText(block.runs.filter(run => !run.href));
+        if (linked.some(run => linksHere(run.href)) || named.test(said)) push(id, doc, block.id, text);
       } else if (block.kind === 'table') {
         const links = new Set((block.columns || []).filter(column => column.type === 'link').map(column => column.id));
         const textColumn = (block.columns || []).find(column => column.type === 'text');
         for (const row of block.rows || []) {
           const cells = row.cells || {};
           const hit = Object.entries(cells).some(([column, value]) => typeof value === 'string'
-            && (links.has(column) ? known.has(hostOf(value)) || named.test(value) : named.test(value)));
+            && (links.has(column) ? (known.has(hostOf(value)) ? linksHere(value) : named.test(value)) : named.test(value)));
           if (hit && out.length < limit) push(id, doc, block.id, (textColumn && cells[textColumn.id]) || block.title);
         }
       } else if (block.kind === 'list') {

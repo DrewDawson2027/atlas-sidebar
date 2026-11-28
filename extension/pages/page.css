@@ -291,6 +291,8 @@ dialog.confirm .actions { display: flex; justify-content: flex-end; gap: 8px; ma
 .slash-h { color: var(--ui-muted); font-size: 11.5px; padding: 4px 8px 6px; }
 .slash-i { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; color: var(--ui-text); cursor: default; }
 .slash-i b { width: 22px; text-align: center; font-weight: 600; color: var(--ui-muted); flex: none; }
+svg.bi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; color: var(--ui-muted); }
+.menu .mi svg.bi { margin-right: 8px; }
 .slash-i.on { background: var(--ui-bg2); }
 
 .fmt {
@@ -312,8 +314,13 @@ dialog.confirm .actions { display: flex; justify-content: flex-end; gap: 8px; ma
 @media (max-width: 860px) { .folder-bar { margin-left: 24px; margin-right: 24px; } }
 
 /* Reminder on a line with a date (BLD-67): an offer while writing on the line, a quiet tag once set. */
-.rb .remind { flex: none; align-self: center; display: none; }
-.rb .remind.on, .rb:focus-within .remind.offer, .rb:hover .remind.offer { display: block; }
+/* The offer sits on its own row under the line, so it never squeezes the writing into a narrow
+   column beside it, and shows only while the caret is on that line (not on hover, which would make
+   lines jump as the pointer passes). */
+.rb { flex-wrap: wrap; }
+.rb .remind { flex: 0 0 100%; order: 9; display: none; padding: 0 0 4px; }
+.rb .remind button { display: inline-block; }
+.rb .remind.on, .rb:focus-within .remind.offer { display: block; }
 .rb .remind button { font: 500 12px/1.2 var(--ui-font, inherit); color: var(--ui-muted); background: none; border: 1px solid var(--ui-border, rgba(127,127,127,.35)); border-radius: 999px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
 .rb .remind.offer button { color: var(--ui-accent); }
 .rb .remind button:hover { background: var(--ui-hover, rgba(127,127,127,.12)); }

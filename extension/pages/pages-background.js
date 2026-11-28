@@ -155,8 +155,9 @@ export function initPagesBackground(api = globalThis.chrome) {
     (async () => {
       if (!trustedSender(api, sender)) throw refusal('Only Atlas can read your notes.');
       let host = '';
-      try { const url = new URL(sender.tab?.url || ''); if (/^https?:$/.test(url.protocol)) host = url.hostname; } catch {}
-      return { ok: true, host, notes: host ? await Reminders.notesForDomain(api.storage.local, host) : [] };
+      const url = sender.tab?.url || '';
+      try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) host = u.hostname; } catch {}
+      return { ok: true, host, notes: host ? await Reminders.notesForDomain(api.storage.local, host, { url }) : [] };
     })().then(respond, error => respond({ ok: false, error: { message: error?.message || 'Your notes could not be read.', refusal: error?.refusal === true } }));
     return true;
   });

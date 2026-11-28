@@ -6,6 +6,7 @@ const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cya
 const MAX_RECENT = 6;
 const recent = document.getElementById('recent');
 const list = document.getElementById('recent-list');
+const first = document.getElementById('first');
 
 function ago(ms) {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -49,6 +50,8 @@ async function showRecent() {
     return li;
   }));
   recent.hidden = rows.length === 0;
+  // A first new tab is not a blank screen: one quiet line says what will show up here.
+  first.hidden = rows.length > 0;
 }
 
 showRecent();

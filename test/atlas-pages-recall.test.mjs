@@ -44,10 +44,17 @@ data['atlas.page.th'] = { id: 'th', schema: 2, rev: 1, title: 'Thesis Hub', emoj
 Background.initPagesBackground(api);
 
 test('the sidebar on a site gets the lines about that site', async () => {
-  const answer = await send(listeners, { type: 'atlas.pages.recall' }, { id: OWN_ID, url: SIDEBAR, tab: { id: 4, url: 'https://www.jstor.org/stable/99?x=1' } });
+  const answer = await send(listeners, { type: 'atlas.pages.recall' }, { id: OWN_ID, url: SIDEBAR, tab: { id: 4, url: 'https://www.jstor.org/stable/1?x=1' } });
   assert.equal(answer.ok, true);
   assert.equal(answer.host, 'www.jstor.org');
   assert.deepEqual(answer.notes.map(note => [note.pageId, note.blockId, note.text]), [['th', 'a', 'Levine on zoning, paper']]);
+});
+
+// Hands-on test, 2026-11-27: a quick note written on Wikipedia's Lisbon article came back as "You wrote
+// about this site" on the Porto article. A link to one page of a site is about that page only.
+test('a link to one page comes back on that page, not on every page of the site', async () => {
+  const other = await send(listeners, { type: 'atlas.pages.recall' }, { id: OWN_ID, url: SIDEBAR, tab: { id: 4, url: 'https://www.jstor.org/stable/99' } });
+  assert.deepEqual(other.notes, []);
 });
 
 test('a site no note mentions, or a non-web tab, gets nothing', async () => {

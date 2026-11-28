@@ -11,7 +11,7 @@
 // (highlight) and K (link) format the selection; a toolbar offers the same over a selection.
 import * as Model from './pages-model.js';
 import * as Images from './pages-images.js';
-import { el, openPopover, toast, announce } from './page-ui.js';
+import { el, openPopover, toast, announce, blockIcon } from './page-ui.js';
 
 const MARK_TAG = Object.freeze({ b: 'strong', i: 'em', u: 'u', s: 's', code: 'code', hl: 'mark' });
 const TAG_MARK = Object.freeze({ STRONG: 'b', B: 'b', EM: 'i', I: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's', CODE: 'code', MARK: 'hl' });
@@ -534,9 +534,7 @@ function updateSlash(line) {
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', String(index === slash.active));
     if (index === slash.active) row.classList.add('on');
-    const glyph = el('b', '', item.glyph);
-    glyph.setAttribute('aria-hidden', 'true');
-    row.append(glyph, el('span', '', item.label));
+    row.append(blockIcon(item.kind), el('span', '', item.label));
     row.addEventListener('mousemove', () => { if (slash.active !== index) { slash.active = index; updateSlash(line); } });
     row.addEventListener('click', () => chooseSlash());
     return row;

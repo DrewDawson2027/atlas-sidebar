@@ -67,7 +67,12 @@ a:hover { text-decoration: underline; }
 .sbody { flex: 0 1 760px; }
 .choices { border-top: 1px solid var(--ui-line); }
 .choice { display: flex; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--ui-line); cursor: pointer; }
-.choice input[type="radio"] { flex: none; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--ui-text); cursor: pointer; }
+.choice input[type="radio"] { flex: none; width: 17px; height: 17px; margin: 1px 0 0; cursor: pointer; appearance: none; -webkit-appearance: none;
+  border: 1.5px solid var(--ui-muted); border-radius: 50%; background: transparent; display: grid; place-items: center; }
+/* Drawn here, not by Chrome: in dark mode Chrome fills an unpicked radio grey, so it looked half picked. */
+.choice input[type="radio"]:checked { border-color: var(--ui-text); }
+.choice input[type="radio"]:checked::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--ui-text); }
+.choice input[type="radio"]:focus-visible { outline: 2px solid var(--ui-accent, var(--ui-text)); outline-offset: 2px; }
 .choice b { display: block; font-size: 14px; line-height: 18px; font-weight: 600; color: var(--ui-text); }
 .choice span { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--ui-muted); }
 .sub { display: flex; align-items: center; gap: 9px; margin-top: 10px; font-size: 13px; color: var(--ui-text2); cursor: pointer; }

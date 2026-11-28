@@ -27,6 +27,7 @@ const MAX_TAB_ROWS = 40;
 const ICON = {
   chev: '<path d="M7 10l5 5 5-5"/>',
   chevr: '<path d="M10 7l5 5-5 5"/>',
+  reopen: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
@@ -59,6 +60,8 @@ function esc(value) {
 }
 function color(name) { return `var(--c-${COLORS.includes(name) ? name : 'grey'})`; }
 function favicon(url) {
+  // Atlas's own new tab and Pages have no site icon of their own: show Atlas's.
+  if (String(url || '').startsWith(chrome.runtime.getURL(''))) return chrome.runtime.getURL('icons/atlas-32.png');
   try {
     const u = new URL(chrome.runtime.getURL('/_favicon/'));
     u.searchParams.set('pageUrl', url);
@@ -66,6 +69,8 @@ function favicon(url) {
     return u.href;
   } catch { return ''; }
 }
+// A blank tab has no title worth showing ("about:blank"), so it reads as the new tab it is.
+const tabTitle = t => (!t.title || /^(about:blank|new tab)$/i.test(t.title) ? 'New tab' : t.title);
 function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
 // A group made outside Atlas has no name; it is called after its first site instead of
 // "Untitled project", which reads like an error.
@@ -157,14 +162,24 @@ function whenWritten(at) {
   return `on ${then.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }
 // Drawn when the notes are read (refresh); the stylesheet hides it while folded or searching.
+// A card about a note you are writing right now, or wrote minutes ago, only echoes it back, so the
+// card waits for a later visit, and never quotes the Page that is open beside the site.
+const FRESH_MS = 10 * 60 * 1000;
+function recallNotes() {
+  return (recall?.notes || []).filter(n => n.pageId !== sidebar.note && Date.now() - (n.updatedAt || 0) > FRESH_MS);
+}
+// A quick note ends with " · site.com", the link back to where it was written; the card already
+// says which site, so the quote leaves it off.
+const quoteOf = text => String(text || '').replace(/\s+·\s+(?:www\.)?[\w-]+(?:\.[\w-]+)+\/?\S*$/, '').trim() || String(text || '');
 function renderRecall() {
-  const note = recall?.notes?.[0];
+  const notes = recallNotes();
+  const note = notes[0];
   recallBox.hidden = !note;
   if (recallBox.hidden) { recallBox.replaceChildren(); return; }
-  const more = recall.notes.length - 1;
+  const more = notes.length - 1;
   recallBox.innerHTML = `<div class="rh">From your notes</div>
     <p class="rsub">You wrote about this site ${esc(whenWritten(note.updatedAt))} in ${esc(note.title)}:</p>
-    <q class="rquote">${esc(note.text)}</q>
+    <q class="rquote">${esc(quoteOf(note.text))}</q>
     <div class="ract"><button type="button" class="ropen" data-act="recall" data-page="${esc(note.pageId)}" data-block="${esc(note.blockId)}">Open the note</button>${more > 0 ? `<span class="rmore">${more} more ${more === 1 ? 'line' : 'lines'} about this site</span>` : ''}</div>`;
 }
 async function openRecall(pageId, blockId) {
@@ -192,7 +207,7 @@ function renderQuick() {
   const target = quickTarget();
   quick.hidden = !target;
   if (!target) return;
-  const where = target.page ? (target.page.title || 'Untitled') : 'a new Notes Page';
+  const where = target.page ? (target.page.title || 'Untitled') : `a new Page in ${nameOf(target.project)}`;
   quickTo.textContent = `Quick note to ${where}`;
   note.placeholder = `Jot a note in ${where}`;
 }
@@ -246,7 +261,7 @@ function renderList() {
            <span class="dot"></span>
            <span class="pname">${esc(nameOf(p))}</span>
            <button class="iconbtn more" type="button" data-act="menu" aria-label="More for ${esc(nameOf(p))}" aria-haspopup="menu" aria-expanded="${menuFor === p.id}">${svg('more')}</button>
-           <span class="count">${tabCount ? plural(tabCount, 'tab') : 'Empty'}</span>
+           <span class="count">${tabCount ? plural(tabCount, 'tab') : p.pageIds.length ? plural(p.pageIds.length, 'Page') : ''}</span>
          </div>`;
     return `<section class="proj" style="--pc:${color(p.color)}" data-proj="${p.id}">${head}${exp && !renaming ? body(p, open, here) : ''}</section>`;
   });
@@ -263,10 +278,10 @@ function renderList() {
 function openTabs() {
   const tabs = state?.loose || [];
   const here = state?.here?.tabId;
-  const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(t.title)}">
+  const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(tabTitle(t))}">
       <img class="fav" src="${esc(favicon(t.url))}" alt="">
-      <span class="ttl">${esc(t.title)}</span>
-      <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(t.title)}">${svg('x')}</button>
+      <span class="ttl">${esc(tabTitle(t))}</span>
+      <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
   const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
   return `<section class="tabsec" aria-label="Open tabs">
@@ -278,7 +293,9 @@ function openTabs() {
 
 function body(p, open, here) {
   let tabs;
-  const site = p.id !== here ? hereSite() : '';
+  // Offered only when the project does not already hold this page.
+  const held = (open ? open.tabs : p.tabs).some(t => t.url === hereSite());
+  const site = p.id !== here && !held ? hereSite() : '';
   const addHere = site ? `<button class="addrow addtab" type="button" data-act="addtab" data-id="${p.id}">${svg('plus')}<span class="ttl">Add this tab<span class="sub"> · ${esc(host(site))}</span></span></button>` : '';
   if (open) {
     const shown = open.tabs.slice(0, MAX_TAB_ROWS);
@@ -292,13 +309,14 @@ function body(p, open, here) {
   } else {
     const shown = p.tabs.slice(0, MAX_TAB_ROWS);
     tabs = shown.length
-      ? `<div class="note">Closed. Its tabs are saved.</div>` + shown.map(t => `<div class="trow saved" data-act="openproj" data-id="${p.id}" tabindex="0" role="button" title="${esc(t.title)}">
+      ? `<div class="note">Closed. These tabs are saved for later.</div>` + shown.map(t => `<div class="trow saved" data-act="openproj" data-id="${p.id}" tabindex="0" role="button" title="${esc(t.title)}">
           <img class="fav" src="${esc(favicon(t.url))}" alt=""><span class="ttl">${esc(t.title)}</span></div>`).join('')
       : `<div class="note">${addHere ? 'No tabs yet. Add the one you are on:' : 'No tabs yet.'}</div>`;
     if (p.tabs.length > shown.length) tabs += `<div class="more-tabs">${plural(p.tabs.length - shown.length, 'more tab')}</div>`;
     tabs += addHere;
     // An empty project has nothing to open but a blank tab, so it only offers "Add this tab".
-    if (shown.length || !addHere) tabs += `<button class="addrow" type="button" data-act="openproj" data-id="${p.id}">${svg('chevr')}Open this project</button>`;
+    // Says what the click does: the saved tabs come back as a tab group.
+    if (shown.length) tabs += `<button class="addrow" type="button" data-act="openproj" data-id="${p.id}">${svg('reopen')}Reopen ${p.tabs.length === 1 ? 'its tab' : `its ${p.tabs.length} tabs`}</button>`;
   }
   const pages = p.pageIds.map(id => state.pages?.[id]).filter(Boolean);
   const pageRows = pages.map(pg => `<div class="pgrow" data-act="page" data-id="${p.id}" data-page="${esc(pg.id)}" tabindex="0" role="button">
@@ -399,7 +417,7 @@ function search(text) {
   }
   groups.sort((a, b) => Number(b.open) - Number(a.open));
   const loose = (state?.loose || []).filter(t => hit(t.title) || hit(t.url))
-    .map(t => ({ kind: 'tab', loose: true, title: t.title, url: t.url, tabId: t.id, sub: `${host(t.url) || 'Chrome'} · open` }));
+    .map(t => ({ kind: 'tab', loose: true, title: tabTitle(t), url: t.url, tabId: t.id, sub: `${host(t.url) || 'Chrome'} · open` }));
   if (loose.length) groups.unshift({ p: { id: '', color: 'grey' }, label: 'Open tabs', items: loose, open: true });
   return { groups, words };
 }
@@ -410,7 +428,7 @@ function renderResults() {
   sel = Math.min(sel, Math.max(0, results.length - 1));
   if (!results.length) { list.innerHTML = `<div class="noresults">Nothing matches “${esc(q.value.trim())}”.</div>`; return; }
   let i = 0;
-  list.innerHTML = `<div class="rmeta">${plural(results.length, 'result')} in ${plural(groups.length, 'project')}, open tabs first</div>` +
+  list.innerHTML = `<div class="rmeta">${plural(results.length, 'result')}</div>` +
     groups.map(g => `<div class="rgroup" style="--pc:${color(g.p.color)}"><span class="dot"></span>${esc(g.label || nameOf(g.p))}<span class="n">${g.items.length}</span></div>` +
       g.items.map(r => {
         const n = i++;
@@ -504,7 +522,7 @@ function openMenu(id, anchor) {
   menuFor = id;
   anchor.setAttribute('aria-expanded', 'true');
   const open = Boolean(openOf(id));
-  const restore = [['follow', 'Follow the Welcome back rule'], ['always', 'Always bring this back'], ['never', 'Never bring this back']];
+  const restore = [['follow', 'Same as all projects'], ['always', 'Always bring this back'], ['never', 'Never bring this back']];
   const menu = document.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
@@ -534,11 +552,17 @@ function openMenu(id, anchor) {
     const b = event.target.closest('button[data-m]');
     if (!b) return;
     const m = b.dataset.m;
-    if (m === 'remove' && !b.dataset.confirm) {
-      b.dataset.confirm = '1';
-      b.textContent = open ? 'Remove? Its tabs stay open, ungrouped' : 'Remove? Its saved tabs are forgotten';
+    // Remove asks first, in the menu itself: what happens to the tabs, then Remove or Cancel.
+    if (m === 'remove') {
+      const ask = document.createElement('div');
+      ask.className = 'confirm';
+      ask.innerHTML = `<p>${open ? 'Its tabs stay open, out of the group.' : 'Its saved tabs are forgotten.'} Its Pages stay in Atlas.</p>
+        <div class="cbtns"><button type="button" class="cbtn" data-m="cancel">Cancel</button><button type="button" class="cbtn danger" data-m="really">Remove</button></div>`;
+      b.replaceWith(ask);
+      ask.querySelector('[data-m="really"]').focus();
       return;
     }
+    if (m === 'cancel') { closeMenu(); anchor.focus(); return; }
     closeMenu();
     try {
       if (m === 'rename') { editing = { kind: 'rename', id }; render(); return; }
@@ -546,7 +570,7 @@ function openMenu(id, anchor) {
       if (m === 'restore') await send('atlas.projects.setRestore', { id, restore: b.dataset.v });
       if (m === 'close') await send('atlas.projects.close', { id });
       if (m === 'open') await send('atlas.projects.open', { id });
-      if (m === 'remove') await send('atlas.projects.remove', { id });
+      if (m === 'really') await send('atlas.projects.remove', { id });
     } catch { /* footer shows it */ }
     soon(0);
   });
@@ -565,8 +589,10 @@ async function act(el, event) {
     case 'toggle': {
       const open = openOf(id);
       const exp = isExpanded(id);
-      // A click on a closed project's name opens it; on an open one it folds the row in or out.
-      if (!open && !exp) { expanded[id] = true; saveExpanded(); render(); await send('atlas.projects.open', { id }); return; }
+      // A click on a closed project's name opens it, with its saved tabs; on an open one, or on an
+      // empty one (nothing to open but a blank tab), it folds the row in or out.
+      const saved = state.model.projects[id]?.tabs?.length;
+      if (!open && saved) { expanded[id] = true; saveExpanded(); render(); await send('atlas.projects.open', { id }); return; }
       expanded[id] = !exp; saveExpanded(); render(); return;
     }
     case 'chev': { event.stopPropagation(); expanded[id] = !isExpanded(id); saveExpanded(); render(); return; }
@@ -747,8 +773,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[SIDEBAR_KEY]) {
     const next = normalizeSidebar(changes[SIDEBAR_KEY].newValue);
     const foldChanged = next.folded !== sidebar.folded;
+    const noteChanged = next.note !== sidebar.note;
     sidebar = next;
     if (foldChanged) render();
+    if (noteChanged) renderRecall();
   }
   if (changes[STORAGE_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
 });

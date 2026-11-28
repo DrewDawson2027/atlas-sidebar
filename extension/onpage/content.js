@@ -45,7 +45,13 @@
   // Below this many pixels left for the site, an open note floats over the site's left edge
   // instead of pushing it: sites pick their layout from the whole window's width, so a site
   // squeezed far below it wraps and overlaps (BLD-74). The rail itself always pushes.
-  const SITE_MIN = 1000;
+  // 960 so the usual 1680-wide window (1680 - 300 - 400 = 980) still has the site beside the note.
+  const SITE_MIN = 960;
+  // Atlas's own pages (the new tab and a Page in its own tab) are built for any width, so the note
+  // always sits beside them and never covers them.
+  const OWN = location.protocol === 'chrome-extension:';
+  // A Page open in its own tab never opens again in the note panel beside itself.
+  const SELF = OWN && /\/pages\/page\.html$/.test(location.pathname) ? new URLSearchParams(location.search).get('id') : null;
 
   let host = null;
   let frame = null;
@@ -70,11 +76,11 @@
   function normalize(value) {
     const width = Number.isFinite(value?.width) ? Math.round(Math.max(MIN, Math.min(MAX, value.width))) : DEFAULT;
     const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
-    const note = typeof value?.note === 'string' && value.note ? value.note : null;
+    const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
     return { shown: value?.shown !== false, folded: value?.folded === true, width, note, noteWidth };
   }
   const rail = s => (s.folded ? STRIP : s.width);
-  const floats = s => Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < SITE_MIN;
+  const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < SITE_MIN;
   const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
 
   function build() {
@@ -88,7 +94,7 @@
       [hidden] { display: none !important; } /* the iframe rule below sets display, which would beat the hidden attribute */
       iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; color-scheme: light dark; background: transparent; }
       iframe.note { background: Canvas; border-right: 1px solid rgba(127, 127, 127, .28); box-sizing: border-box; }
-      iframe.note.floating { box-shadow: 10px 0 28px rgba(0, 0, 0, .16), 2px 0 6px rgba(0, 0, 0, .08); }
+      iframe.note.floating { box-shadow: 14px 0 36px rgba(0, 0, 0, .22), 3px 0 8px rgba(0, 0, 0, .12); border-right-color: rgba(127, 127, 127, .45); }
       .grip { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
       .grip:hover, .grip.on { background: rgba(29, 79, 145, .35); }
       .shield { position: absolute; inset: 0; display: none; cursor: col-resize; }

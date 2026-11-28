@@ -24,7 +24,9 @@ async function railPainted(page, seed) {
   const frame = page.frames().find(f => /\/onpage\/sidebar\.html/.test(f.url()));
   const want = await frame.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const shot = await page.screenshot({ encoding: 'base64', clip: { x: 150, y: 600, width: 1, height: 1 } });
-  const got = await seed.evaluate(async b64 => {
+  // Decoded in the site's own tab, which is the one in front: Chrome stops drawing in a background
+  // tab, so a decode in the hidden seed tab can wait forever.
+  const got = await page.evaluate(async b64 => {
     const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
     const c = new OffscreenCanvas(1, 1); const g = c.getContext('2d'); g.drawImage(img, 0, 0);
     const [r, gr, b] = g.getImageData(0, 0, 1, 1).data; return `rgb(${r}, ${gr}, ${b})`;

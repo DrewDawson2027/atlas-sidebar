@@ -48,12 +48,9 @@ export function renderTable(block, ctx) {
   section.dataset.blockId = block.id;
   section.dataset.kind = 'table';
   section.setAttribute('aria-label', block.title || 'Table');
-  const add = el('button', 'btn pri sm', 'New');
-  add.type = 'button';
-  add.dataset.action = 'new-row';
-  add.dataset.fk = `new:${block.id}`;
-  add.addEventListener('click', () => addRow(ctx, block.id));
-  section.append(blockHeader(block, ctx, [add]), viewsRow(block, ctx), tableFrame(block, ctx));
+  // One way to add a row: "+ New row" at the foot of the table, as in Sheets and Airtable. A blue
+  // "New" beside it in the header read as a second, different action (hands-on test, 2026-11-27).
+  section.append(blockHeader(block, ctx, []), viewsRow(block, ctx), tableFrame(block, ctx));
   return section;
 }
 
@@ -243,7 +240,10 @@ function headerCell(block, column, at, view, ctx) {
   th.setAttribute('aria-label', `${column.name}, ${Model.TYPE_LABEL[column.type]} column. Press Enter for options.`);
   th.tabIndex = at === 0 ? 0 : -1;
   if (at === 0) th.style.width = '36%';
-  th.append(el('span', 'tg', Model.TYPE_GLYPH[column.type]), ' ', el('span', 'tn', column.name));
+  // Plain text is the default kind of column, so it carries no mark; the others keep theirs
+  // (@ for a person, # for a number) because they tell you what the column holds.
+  if (column.type !== 'text') th.append(el('span', 'tg', Model.TYPE_GLYPH[column.type]), ' ');
+  th.append(el('span', 'tn', column.name));
   if (column.type === 'status') th.append(' ', el('span', 'caret', '▾'));
   if (view.sort?.column === column.id) th.append(' ', el('span', 'caret', view.sort.dir === 'desc' ? '↓' : '↑'));
   th.addEventListener('click', event => { if (event.target.closest('input')) return; columnMenu(ctx, block.id, column.id, { anchor: th }); });
