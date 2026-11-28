@@ -130,12 +130,21 @@ function soon(ms = 150) { clearTimeout(timer); timer = setTimeout(refresh, ms); 
 
 // ---- render ----------------------------------------------------------------------------
 
+// Tucked: the page told us the list is drawn as the strip so an open note fits beside the site.
+let tucked = false;
+const narrow = () => sidebar.folded || tucked;
+window.addEventListener('message', event => {
+  if (event.source !== window.parent || typeof event.data?.atlasTucked !== 'boolean' || event.data.atlasTucked === tucked) return;
+  tucked = event.data.atlasTucked;
+  render();
+});
+
 let renderAfterDrag = false;
 function render() {
   // Redrawing mid-drag would replace the dragged row, lose its dragend and bring it back next to
   // the slot, so wait until the drag ends.
   if (dragId) { renderAfterDrag = true; return; }
-  document.body.classList.toggle('folded', sidebar.folded);
+  document.body.classList.toggle('folded', narrow());
   renderStrip();
   if (q.value.trim()) renderResults(); else renderList();
   renderQuick();
@@ -327,7 +336,7 @@ function body(p, open, here) {
 }
 
 function renderStrip() {
-  if (!sidebar.folded) { strip.innerHTML = ''; return; }
+  if (!narrow()) { strip.innerHTML = ''; return; }
   const here = hereId();
   strip.innerHTML = `<button class="iconbtn" type="button" data-act="unfold" title="Unfold the sidebar" aria-label="Unfold the sidebar">${svg('unfold')}</button>
     <button class="iconbtn" type="button" data-act="searchfold" title="Search tabs and Pages" aria-label="Search tabs and Pages">${svg('search')}</button>
@@ -532,7 +541,7 @@ function openMenu(id, anchor) {
     <hr><div class="mh">When Chrome opens again</div>
     ${restore.map(([v, label]) => `<button class="mi" role="menuitemradio" aria-checked="${p.restore === v}" data-m="restore" data-v="${v}">${label}</button>`).join('')}
     <hr>
-    ${open ? '<button class="mi" role="menuitem" data-m="close">Close project (tabs stay saved)</button>' : '<button class="mi" role="menuitem" data-m="open">Open project</button>'}
+    ${open ? '<button class="mi" role="menuitem" data-m="close" title="Its tabs close and stay saved in the sidebar">Close project</button>' : '<button class="mi" role="menuitem" data-m="open">Open project</button>'}
     <button class="mi danger" role="menuitem" data-m="remove">Remove from Atlas…</button>`;
   document.body.append(menu);
   const r = anchor.getBoundingClientRect();
@@ -611,8 +620,9 @@ async function act(el, event) {
     case 'import': event.preventDefault(); await chrome.tabs.create({ url: chrome.runtime.getURL('sessions/import.html') }); return;
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
     case 'recall': await openRecall(el.dataset.page, el.dataset.block); return;
-    case 'unfold': await send('atlas.sidebar.set', { folded: false }); return;
-    case 'searchfold': await send('atlas.sidebar.set', { folded: false }); setTimeout(() => q.focus(), 60); return;
+    // Tucked (not folded by hand): widen just this tab, for this note.
+    case 'unfold': if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); return;
+    case 'searchfold': if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); setTimeout(() => q.focus(), 60); return;
     // The folded strip is too narrow to type in, so "+" adds a project at once and stays folded;
     // it can be renamed from its menu once the sidebar is open.
     case 'newfold': await send('atlas.projects.create', { title: freshName(), open: false, withTab: Boolean(hereSite()) && !hereId() }); soon(0); return;

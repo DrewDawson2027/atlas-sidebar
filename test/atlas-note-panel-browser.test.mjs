@@ -91,12 +91,22 @@ test('a note opens beside the site in the same tab, closes with its x and resize
       assert.ok(resized, `the note width is saved (saw ${JSON.stringify(await sidebarState(seed))})`);
       assert.equal(await marginOf(page), '600px');
 
-      // A window too narrow for the site beside the note (BLD-74): the note floats over the site's
-      // left edge, the site keeps everything but the rail, and it goes back beside when there is room.
+      // Laptop width (Drew, 2026-11-27: Atlas took "far too much of the main page"): the project list
+      // tucks to its 52px strip so the note still fits beside the site (1440 - 52 - 300 = 1088).
+      const sideFrame = () => page.frames().find(f => /\/onpage\/sidebar\.html/.test(f.url()));
+      await page.setViewport({ width: 1440, height: 900 });
+      assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px', 'the strip plus the note push the site');
+      assert.equal(await until(() => sideFrame().evaluate(() => document.body.classList.contains('folded'))), true, 'the list is drawn as the strip');
+      // Unfolding from the strip keeps the list wide for this note; the note then floats over the site.
+      await sideFrame().click('[data-act="unfold"]');
+      assert.equal(await until(async () => (await marginOf(page)) === '300px' && '300px'), '300px', 'unfolded by hand, only the rail pushes');
+      assert.equal((await sidebarState(seed))?.folded, false, 'the saved fold setting is untouched');
+
+      // A window too narrow even for the strip and the note (BLD-74): the note floats over the site's
+      // left edge, and it goes back beside when there is room.
       await page.setViewport({ width: 1300, height: 900 });
-      assert.equal(await until(async () => (await marginOf(page)) === '300px' && '300px'), '300px', 'in a narrow window only the rail pushes the site');
       assert.ok(noteFrame(page), 'the note is still open, floating');
-      const covered = await page.evaluate(() => document.elementFromPoint(450, 400)?.localName);
+      const covered = await page.evaluate(() => document.elementFromPoint(250, 400)?.localName);
       assert.equal(covered, 'atlas-sidebar', 'the floating note is drawn over the site');
       await page.setViewport({ width: 1800, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'with room again, the note is beside the site');

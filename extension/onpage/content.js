@@ -36,16 +36,19 @@
   const KEY = 'atlas.sidebar';
   const MIN = 200;
   const MAX = 480;
-  const DEFAULT = 300;
+  // 240 and 340 (Drew, 2026-11-27: "far too much of the main page"): the narrow end of what Arc,
+  // Edge and Chrome's own side panel use, so the site keeps most of the window.
+  const DEFAULT = 240;
   const STRIP = 52;
   // The note panel: a Page written beside the site, between the rail and the site (Drew, 2026-11-20).
   const NOTE_MIN = 300;
   const NOTE_MAX = 720;
-  const NOTE_DEFAULT = 400;
+  const NOTE_DEFAULT = 340;
   // Below this many pixels left for the site, an open note floats over the site's left edge
   // instead of pushing it: sites pick their layout from the whole window's width, so a site
   // squeezed far below it wraps and overlaps (BLD-74). The rail itself always pushes.
-  // 960 so the usual 1680-wide window (1680 - 300 - 400 = 980) still has the site beside the note.
+  // 960 so a 1680-wide window (1680 - 240 - 340 = 1100) has the site beside the note, and a 1440 one
+  // does too once the rail tucks to its strip (1440 - 52 - 340 = 1048).
   const SITE_MIN = 960;
   // Atlas's own pages (the new tab and a Page in its own tab) are built for any width, so the note
   // always sits beside them and never covers them.
@@ -79,7 +82,13 @@
     const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
     return { shown: value?.shown !== false, folded: value?.folded === true, width, note, noteWidth };
   }
-  const rail = s => (s.folded ? STRIP : s.width);
+  // With a note open on a site, the project list tucks to its 52px strip whenever the full rail would
+  // leave the site too little room, so the note sits beside the site instead of over it. The strip's
+  // unfold button keeps the list wide for this note (keepWide), and the note then floats.
+  let keepWide = false;
+  let sentTuck = null;
+  const tucks = s => !OWN && Boolean(s.note) && !s.folded && !keepWide && window.innerWidth - s.width - s.noteWidth < SITE_MIN;
+  const rail = s => (s.folded || tucks(s) ? STRIP : s.width);
   const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < SITE_MIN;
   const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
 
@@ -101,6 +110,8 @@
       .grip.on ~ .shield { display: block; }`;
     frame = document.createElement('iframe');
     frame.src = chrome.runtime.getURL('onpage/sidebar.html');
+    // A reloaded sidebar page starts wide: tell it again.
+    frame.addEventListener('load', () => { sentTuck = null; if (current) tellTuck(tucks(current)); });
     frame.title = 'Atlas sidebar';
     frame.setAttribute('allowtransparency', 'true');
     handle = document.createElement('div');
@@ -125,11 +136,19 @@
 
   // Places the rail, the note and their grips inside <atlas-sidebar>, and loads the note's page
   // only when the page id changes, so a resize never reloads what is being typed.
+  // The sidebar page draws itself as the strip while tucked; it is told, since it cannot see the window.
+  function tellTuck(on) {
+    if (on === sentTuck || !frame?.contentWindow) return;
+    sentTuck = on;
+    frame.contentWindow.postMessage({ atlasTucked: on }, new URL(chrome.runtime.getURL('')).origin);
+  }
+
   function layout(s) {
     const r = rail(s);
     frame.style.width = `${r}px`;
     handle.style.left = `${r - 3}px`;
-    handle.hidden = s.folded;
+    handle.hidden = s.folded || tucks(s);
+    tellTuck(tucks(s));
     const open = Boolean(s.note);
     host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');
     noteFrame.classList.toggle('floating', floats(s));
@@ -462,6 +481,7 @@
 
   function apply(s) {
     if (!s) return;
+    if (!s.note || s.note !== current?.note) keepWide = false;
     current = s;
     const px = space(s);
     if (px > 0 && host?.isConnected) layout(s);
@@ -531,6 +551,14 @@
       chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', [key]: fallback }).catch(() => {});
     });
   }
+
+  // Only the sidebar's own frame can ask to keep the list wide; a message from the page is ignored.
+  window.addEventListener('message', event => {
+    if (!frame || event.source !== frame.contentWindow || event.data?.atlasKeepWide !== true || !current) return;
+    keepWide = true;
+    applied = -1;
+    apply(current);
+  });
 
   chrome.storage.local.get(KEY).then(r => apply(normalize(r?.[KEY]))).catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => {

@@ -31,12 +31,12 @@ export const HISTORY_GAP_MS = 20 * 60 * 1000;
 
 export const SIDEBAR_MIN = 200;
 export const SIDEBAR_MAX = 480;
-export const SIDEBAR_DEFAULT = 300;
+export const SIDEBAR_DEFAULT = 240;
 export const STRIP_WIDTH = 52;
 // The note panel: one Page written beside the site, next to the rail.
 export const NOTE_MIN = 300;
 export const NOTE_MAX = 720;
-export const NOTE_DEFAULT = 400;
+export const NOTE_DEFAULT = 340;
 const NOTE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);

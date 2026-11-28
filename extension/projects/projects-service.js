@@ -661,8 +661,22 @@ export function initProjectsBackground({ settle } = {}) {
   service = createProjectsService();
   service.listen();
   chrome.runtime.onStartup.addListener(() => { void service.startupRestore({ settle }).catch(() => {}); });
-  chrome.runtime.onInstalled.addListener(() => { void service.syncNow().catch(() => {}); });
+  chrome.runtime.onInstalled.addListener(details => {
+    void service.syncNow().catch(() => {});
+    // The rail and note got narrower (2026-11-27). Someone still on the old defaults moves to the new
+    // ones; a width they dragged to themselves is kept.
+    if (details?.reason === 'update') void narrowOldDefaults().catch(() => {});
+  });
   void service.syncNow().catch(() => {});
   return service;
+}
+export async function narrowOldDefaults(storage = chrome.storage.local) {
+  const KEY = 'atlas.sidebar';
+  const stored = (await storage.get(KEY))[KEY];
+  if (!stored || typeof stored !== 'object') return;
+  const next = { ...stored };
+  if (stored.width === 300) next.width = M.SIDEBAR_DEFAULT;
+  if (stored.noteWidth === 400) next.noteWidth = M.NOTE_DEFAULT;
+  if (next.width !== stored.width || next.noteWidth !== stored.noteWidth) await storage.set({ [KEY]: next });
 }
 export const toggleSidebar = () => (service ? service.toggleSidebar() : Promise.resolve(false));

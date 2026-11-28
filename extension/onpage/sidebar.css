@@ -133,7 +133,8 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .menu .cbtn { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border2); font-size: 12.5px; }
 .menu .cbtn:hover { background: var(--hover); }
 .menu .cbtn.danger { background: var(--warn); border-color: var(--warn); color: var(--btn-text); }
-.swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 9px 6px; }
+/* Nine colors on one row in the narrowest menu (a 240px sidebar). */
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 9px 6px; }
 .swatches button { width: 18px; height: 18px; border-radius: 50%; background: var(--pc); box-shadow: 0 0 0 2px var(--surface); }
 .swatches button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--pc); }
 
