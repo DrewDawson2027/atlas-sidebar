@@ -37,6 +37,7 @@ const ICON = {
   mark: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
   unfold: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/>',
+  hide: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c5.5 0 9 5.5 9 7 0 .7-.8 2.2-2.2 3.6M6.4 6.5C4.3 7.9 3 10.4 3 12c0 1.5 3.5 7 9 7 1.8 0 3.4-.6 4.7-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
 };
 
 let state = null;        // last atlas.projects.state answer
@@ -52,6 +53,7 @@ let pageHits = { q: '', hits: {} }; // words found inside Pages for the current 
 
 // ---- small helpers ---------------------------------------------------------------------
 
+const HIDE_TIP = 'Hide Atlas on every site. The Atlas toolbar button or Alt+Shift+S brings it back.';
 function svg(name, cls = 'i') {
   return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 }
@@ -132,46 +134,20 @@ function soon(ms = 150) { clearTimeout(timer); timer = setTimeout(refresh, ms); 
 
 // Tucked: the page told us the list is drawn as the strip so an open note fits beside the site.
 let tucked = false;
-// Peek: resting the pointer on the strip slides the full list out over the site (content.js widens
-// the frame without moving the site); it goes back when the pointer leaves, unless you are typing.
-let peek = false;
-let peekTimer = 0;
-let inside = false;
-const narrow = () => (sidebar.folded || tucked) && !peek;
-const typing = () => document.activeElement === q || document.activeElement === note || Boolean(q.value.trim()) || Boolean(document.querySelector('.menu'));
-function setPeek(on) {
-  clearTimeout(peekTimer);
-  peekTimer = 0;
-  if (on === peek || (on && !(sidebar.folded || tucked))) return;
-  peek = on;
-  document.body.classList.toggle('peek', on);
-  // Widen the frame before drawing the list into it, and draw the strip before narrowing it.
-  if (on) { window.parent.postMessage({ atlasPeek: true }, '*'); render(); }
-  else { render(); window.parent.postMessage({ atlasPeek: false }, '*'); }
-}
-// When the pointer jumps out over the site, this frame is not told, and redrawing the strip makes
-// Chrome replay a move at the old spot. So after the site says the pointer left, only a move to a new
-// spot counts as coming back (away).
-let away = false;
-let lastX = -1;
-let lastY = -1;
-document.addEventListener('mousemove', event => {
-  if (away && event.clientX === lastX && event.clientY === lastY) return;
-  away = false;
-  lastX = event.clientX; lastY = event.clientY;
-}, { capture: true });
-strip.addEventListener('mousemove', () => {
-  if (away || peek || peekTimer) return;
-  peekTimer = setTimeout(() => { peekTimer = 0; if (!away) setPeek(true); }, 250);
+// The strip never slides out on its own and never covers the site (Drew, 2026-11-28: the hover
+// slide-out was "covering the main page"). Clicking it opens the full list, and the site moves over.
+const narrow = () => sidebar.folded || tucked;
+// Clicking an empty part of the strip opens the list, like its unfold button.
+strip.addEventListener('click', event => {
+  if (event.target === strip || event.target.localName === 'hr') void act(strip.querySelector('[data-act="unfold"]'), event).catch(() => {});
 });
-strip.addEventListener('mouseleave', () => { if (!peek) { clearTimeout(peekTimer); peekTimer = 0; } });
-document.documentElement.addEventListener('mouseenter', () => { inside = true; });
-document.documentElement.addEventListener('mouseleave', () => { inside = false; away = true; if (peek && !typing()) setPeek(false); else { clearTimeout(peekTimer); peekTimer = 0; } });
-// Typing in a peeked list keeps it out; once the field lets go and the pointer is gone, it goes back.
-document.addEventListener('focusout', () => setTimeout(() => { if (peek && !inside && !typing()) setPeek(false); }, 0));
-document.addEventListener('keydown', event => { if (event.key === 'Escape' && peek && !q.value.trim()) setPeek(false); });
+// Hiding takes Atlas off every site until the toolbar button or the shortcut brings it back; the
+// site's tab shows a short note saying how (content.js).
+function hideSidebar() {
+  window.parent.postMessage({ atlasHiding: true }, '*');
+  void send('atlas.sidebar.set', { shown: false }).catch(() => {});
+}
 window.addEventListener('message', event => {
-  if (event.source === window.parent && event.data?.atlasPointerOut === true) { inside = false; away = true; if (peek && !typing()) setPeek(false); return; }
   if (event.source !== window.parent || typeof event.data?.atlasTucked !== 'boolean' || event.data.atlasTucked === tucked) return;
   tucked = event.data.atlasTucked;
   render();
@@ -183,9 +159,6 @@ function render() {
   // the slot, so wait until the drag ends.
   if (dragId) { renderAfterDrag = true; return; }
   document.body.classList.toggle('folded', narrow());
-  const fold = $('#fold');
-  const pin = peek ? 'Keep the sidebar open' : 'Fold the sidebar';
-  if (fold.title !== pin) { fold.title = pin; fold.setAttribute('aria-label', pin); }
   renderStrip();
   if (q.value.trim()) renderResults(); else renderList();
   renderQuick();
@@ -385,7 +358,8 @@ function renderStrip() {
     ${projects().map(p => `<button class="pbtn${p.id === here ? ' here' : ''}${openOf(p.id) ? '' : ' closed'}" type="button" style="--pc:${color(p.color)}"
         data-act="openproj" data-id="${p.id}" title="${esc(nameOf(p))}" aria-label="${esc(nameOf(p))}"><span class="dot"></span></button>`).join('')}
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
-    ${stripRecall()}`;
+    ${stripRecall()}
+    <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>`;
 }
 
 // On the strip, a note about this site is one small marked icon at the bottom.
@@ -670,9 +644,11 @@ async function act(el, event) {
     case 'import': event.preventDefault(); await chrome.tabs.create({ url: chrome.runtime.getURL('sessions/import.html') }); return;
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
     case 'recall': await openRecall(el.dataset.page, el.dataset.block); return;
-    // Tucked (not folded by hand): widen just this tab, for this note.
-    case 'unfold': setPeek(false); if (tucked && !sidebar.folded) window.parent.postMessage({ atlasKeepWide: true }, '*'); else await send('atlas.sidebar.set', { folded: false }); return;
-    case 'searchfold': setPeek(true); setTimeout(() => q.focus(), 60); return;
+    // Opening by hand keeps the list wide for this note too, so a window that would tuck it again
+    // (a note open at laptop width) still shows the list; the site moves over for both.
+    case 'unfold': window.parent.postMessage({ atlasKeepWide: true }, '*'); if (sidebar.folded) await send('atlas.sidebar.set', { folded: false }); return;
+    case 'searchfold': await act(strip.querySelector('[data-act="unfold"]'), event); setTimeout(() => q.focus(), 120); return;
+    case 'hide': hideSidebar(); return;
     // The folded strip is too narrow to type in, so "+" adds a project at once and stays folded;
     // it can be renamed from its menu once the sidebar is open.
     case 'newfold': await send('atlas.projects.create', { title: freshName(), open: false, withTab: Boolean(hereSite()) && !hereId() }); soon(0); return;
@@ -698,11 +674,12 @@ document.addEventListener('keydown', event => {
     void moveProject(row.dataset.id, to, true);
   }
 });
-// While peeking, this button keeps the list open (pins it); otherwise it folds it to the strip.
+// Folds the list back to its strip, and the site gets the room back.
 $('#fold').addEventListener('click', () => {
-  if (peek) { const keep = tucked && !sidebar.folded; setPeek(false); if (keep) window.parent.postMessage({ atlasKeepWide: true }, '*'); else void send('atlas.sidebar.set', { folded: false }).catch(() => {}); return; }
+  window.parent.postMessage({ atlasKeepWide: false }, '*');
   void send('atlas.sidebar.set', { folded: true }).catch(() => {});
 });
+$('#hide').addEventListener('click', hideSidebar);
 
 // ---- drag to reorder -------------------------------------------------------------------
 

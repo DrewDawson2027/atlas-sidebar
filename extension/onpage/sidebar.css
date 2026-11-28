@@ -165,6 +165,10 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .recall .rt b { font-weight: 600; color: var(--text); }
 .recall .rmore { flex: none; font-size: 11.5px; color: var(--faint); }
 .strip .rnote { position: relative; margin-top: auto; color: var(--link); }
+.strip .hide.last { margin-top: auto; }
+.strip { cursor: pointer; }
+.strip > * { cursor: default; }
+.strip > button { cursor: pointer; }
 .strip .rnote .rdot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--link); box-shadow: 0 0 0 2px var(--bg); }
 
 /* Quick note: one quiet line at the bottom that grows as you type */

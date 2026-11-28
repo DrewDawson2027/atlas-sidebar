@@ -97,17 +97,34 @@ test('a note opens beside the site in the same tab, closes with its x and resize
       await page.setViewport({ width: 1440, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px', 'the strip plus the note push the site');
       assert.equal(await until(() => sideFrame().evaluate(() => document.body.classList.contains('folded'))), true, 'the list is drawn as the strip');
-      // Unfolding from the strip keeps the list wide for this note; the note then floats over the site.
+      // Unfolding from the strip keeps the list wide for this note, and both push the site
+      // (this test's list is 300 wide: 1440 - 300 - 300 = 840 left): nothing covers it (Drew, 2026-11-28).
       await sideFrame().click('[data-act="unfold"]');
-      assert.equal(await until(async () => (await marginOf(page)) === '300px' && '300px'), '300px', 'unfolded by hand, only the rail pushes');
+      assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'unfolded by hand, the list and the note both push');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(620, 400)?.localName === 'atlas-sidebar'), false, 'the site starts after the note');
       assert.equal((await sidebarState(seed))?.folded, false, 'the saved fold setting is untouched');
+      // Folding again gives the list's room back to the site.
+      await sideFrame().click('#fold');
+      assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px', 'fold puts the strip back beside the note');
+      // Folded by hand with the note open, the unfold button still opens the list (it used to unfold
+      // and tuck straight back, so nothing happened).
+      await page.screenshot({ type: 'png' }); // headless draws no frame on its own; this one keeps click targets current
+      await sideFrame().click('[data-act="unfold"]');
+      assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'from folded, unfold opens the list beside the note');
+      await sideFrame().click('#fold');
+      assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px');
 
-      // A window too narrow even for the strip and the note (BLD-74): the note floats over the site's
-      // left edge, and it goes back beside when there is room.
-      await page.setViewport({ width: 1300, height: 900 });
+      // A common 1280 laptop window still pushes (1280 - 52 - 300 = 928).
+      await page.setViewport({ width: 1280, height: 900 });
+      assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px', 'at 1280 the note is still beside the site');
+
+      // Only a window too narrow for the strip and the note (BLD-74; under 1112) floats the note
+      // over the site's left edge, and it goes back beside when there is room.
+      await page.setViewport({ width: 1000, height: 900 });
       assert.ok(noteFrame(page), 'the note is still open, floating');
-      const covered = await page.evaluate(() => document.elementFromPoint(250, 400)?.localName);
+      const covered = await until(async () => (await page.evaluate(() => document.elementFromPoint(250, 400)?.localName)) === 'atlas-sidebar' && 'atlas-sidebar');
       assert.equal(covered, 'atlas-sidebar', 'the floating note is drawn over the site');
+      await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', folded: false }));
       await page.setViewport({ width: 1800, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'with room again, the note is beside the site');
 

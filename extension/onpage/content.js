@@ -45,12 +45,13 @@
   const NOTE_MAX = 720;
   // 300 by default (Drew, 2026-11-28: 340 still looked too thick beside the site).
   const NOTE_DEFAULT = 300;
-  // Below this many pixels left for the site, an open note floats over the site's left edge
-  // instead of pushing it: sites pick their layout from the whole window's width, so a site
-  // squeezed far below it wraps and overlaps (BLD-74). The rail itself always pushes.
-  // 960 so a 1680-wide window (1680 - 240 - 340 = 1100) has the site beside the note, and a 1440 one
-  // does too once the rail tucks to its strip (1440 - 52 - 340 = 1048).
+  // Below SITE_MIN pixels left for the site, an open note tucks the project list to its strip, so a
+  // 1440-wide window keeps 1440 - 52 - 300 = 1088 for the site.
   const SITE_MIN = 960;
+  // Below FLOAT_MIN, pushing would squeeze the site so far that it wraps and overlaps (BLD-74), so
+  // the note floats over the site's left edge instead. Kept low because covering the site is what
+  // people mind most (Drew, 2026-11-28): a 1280 window with a note still pushes (928 left).
+  const FLOAT_MIN = 760;
   // Atlas's own pages (the new tab and a Page in its own tab) are built for any width, so the note
   // always sits beside them and never covers them.
   const OWN = location.protocol === 'chrome-extension:';
@@ -81,24 +82,22 @@
     const width = Number.isFinite(value?.width) ? Math.round(Math.max(MIN, Math.min(MAX, value.width))) : DEFAULT;
     const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
     const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
-    // The list starts as its strip and opens on hover (Drew, 2026-11-28); someone who pins it open
-    // has folded: false saved.
+    // The list starts as its strip and opens on a click, never on hover (Drew, 2026-11-28); someone
+    // who opens it has folded: false saved.
     return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth };
   }
   // With a note open on a site, the project list tucks to its 52px strip whenever the full rail would
   // leave the site too little room, so the note sits beside the site instead of over it. The strip's
-  // unfold button keeps the list wide for this note (keepWide), and the note then floats.
+  // unfold button keeps the list wide for this note (keepWide), and both then push the site.
   let keepWide = false;
   // Until the sidebar page has loaded, the frame still holds a blank page of the site's own origin,
   // and a message for the extension's origin would only log a warning; the load handler sends it.
   let frameReady = false;
-  // Peek: the pointer rests on the strip and the full list slides out over the site, the way Edge's
-  // collapsed tabs do; the site does not move, and the list goes back when the pointer leaves.
-  let peek = false;
   let sentTuck = null;
   const tucks = s => !OWN && Boolean(s.note) && !s.folded && !keepWide && window.innerWidth - s.width - s.noteWidth < SITE_MIN;
   const rail = s => (s.folded || tucks(s) ? STRIP : s.width);
-  const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < SITE_MIN;
+  // The note covers the site only when pushing would leave it too narrow to read (FLOAT_MIN).
+  const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < FLOAT_MIN;
   const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
 
   function build() {
@@ -111,7 +110,6 @@
       :host { all: initial; }
       [hidden] { display: none !important; } /* the iframe rule below sets display, which would beat the hidden attribute */
       iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; color-scheme: light dark; background: transparent; }
-      iframe.peek { z-index: 2; box-shadow: 10px 0 28px rgba(0, 0, 0, .18), 2px 0 6px rgba(0, 0, 0, .1); }
       iframe.note { background: Canvas; border-right: 1px solid rgba(127, 127, 127, .28); box-sizing: border-box; }
       iframe.note.floating { box-shadow: 14px 0 36px rgba(0, 0, 0, .22), 3px 0 8px rgba(0, 0, 0, .12); border-right-color: rgba(127, 127, 127, .45); }
       .grip { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
@@ -155,14 +153,12 @@
 
   function layout(s) {
     const r = rail(s);
-    const fw = peek && r < s.width ? s.width : r;
-    frame.style.width = `${fw}px`;
-    frame.classList.toggle('peek', fw > r);
+    frame.style.width = `${r}px`;
     handle.style.left = `${r - 3}px`;
     handle.hidden = s.folded || tucks(s);
     tellTuck(tucks(s));
     const open = Boolean(s.note);
-    host.style.setProperty('width', `${Math.max(fw, r + (open ? s.noteWidth : 0))}px`, 'important');
+    host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');
     noteFrame.classList.toggle('floating', floats(s));
     noteFrame.hidden = !open;
     noteGrip.hidden = !open;
@@ -500,6 +496,8 @@
     if (px === applied && (px === 0 || host?.isConnected)) return;
     applied = px;
     if (px === 0) {
+      if (hintNext && !s.shown) hint();
+      hintNext = false;
       if (host) host.style.setProperty('display', 'none', 'important');
       clipped = false;
       lastWide = -1;
@@ -564,27 +562,28 @@
     });
   }
 
-  // A pointer leaving an iframe does not always tell the page inside it, so the site says so: the
-  // first move over the site while the list is out tells the sidebar, which puts it back unless
-  // you are typing in it.
-  let toldOut = false;
-  window.addEventListener('mousemove', () => {
-    if (!peek || toldOut || !frameReady || !frame?.contentWindow) return;
-    toldOut = true;
-    frame.contentWindow.postMessage({ atlasPointerOut: true }, new URL(chrome.runtime.getURL('')).origin);
-  }, { capture: true, passive: true });
+  // After the sidebar's own hide button, this tab says once how to bring Atlas back. It sits in its
+  // own closed shadow root at the bottom left and goes away by itself.
+  let hintNext = false;
+  function hint() {
+    const el = document.createElement('atlas-hint');
+    el.style.cssText = 'all:initial !important;position:fixed !important;left:16px !important;bottom:16px !important;z-index:2147483647 !important;';
+    const root = el.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>
+      div { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; background: rgba(28, 28, 30, .94);
+        padding: 9px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); max-width: 340px; }
+      b { font-weight: 600; }</style>
+      <div role="status">Atlas is hidden. Click the Atlas button in the toolbar or press <b>Alt+Shift+S</b> to bring it back.</div>`;
+    document.documentElement.append(el);
+    setTimeout(() => el.remove(), 6000);
+  }
 
-  // Only the sidebar's own frame can ask to peek or to keep the list wide; a message from the page is ignored.
+  // Only the sidebar's own frame can keep the list wide or ask for the hint; a message from the page is ignored.
   window.addEventListener('message', event => {
     if (!frame || event.source !== frame.contentWindow || !current) return;
-    if (typeof event.data?.atlasPeek === 'boolean') {
-      peek = event.data.atlasPeek;
-      toldOut = false;
-      if (host?.isConnected && applied > 0) layout(current);
-      return;
-    }
-    if (event.data?.atlasKeepWide !== true) return;
-    keepWide = true;
+    if (event.data?.atlasHiding === true) { hintNext = true; return; }
+    if (typeof event.data?.atlasKeepWide !== 'boolean' || event.data.atlasKeepWide === keepWide) return;
+    keepWide = event.data.atlasKeepWide;
     applied = -1;
     apply(current);
   });
