@@ -41,6 +41,8 @@ test('on a site: a new project starts with that tab, Add this tab moves it, sear
       const tabsBefore = await seed.evaluate(async () => (await chrome.tabs.query({})).length);
 
       // BLD-78: a project made here starts with this tab, and Quick note shows.
+      // Headless Chrome may not have drawn a frame yet, so click targets can be stale; a screenshot draws one.
+      await page.screenshot({ type: 'png' });
       await frame.click('[data-act="new"]');
       await frame.waitForSelector('input[data-edit="new"]');
       await frame.type('input[data-edit="new"]', 'Lisbon trip');

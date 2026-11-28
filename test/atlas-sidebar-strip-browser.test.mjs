@@ -38,6 +38,21 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'a fresh install shows only the strip');
       assert.equal(await at(page, 150), 'site', 'the site starts right after the strip');
 
+      // The strip shows each open project's tabs by their own site icon (Drew, 2026-11-28), and the
+      // tab you are on is marked.
+      const tabId = await seed.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u)?.id, url);
+      const made = await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.projects.create', title: 'Trip', open: false }));
+      await seed.evaluate((id, tabId) => chrome.runtime.sendMessage({ type: 'atlas.projects.addTab', id, tabId }), made.id, tabId);
+      await page.bringToFront();
+      const icon = await until(() => sideFrame(page).evaluate(t => {
+        const b = document.querySelector(`.strip .ticon[data-tab="${t}"]`);
+        return b && { here: b.classList.contains('here'), src: b.querySelector('img')?.getAttribute('src') || '' };
+      }, tabId));
+      assert.ok(icon, 'the tab shows on the strip as its icon');
+      assert.equal(icon.here, true, 'the tab you are on is marked');
+      assert.match(icon.src, /_favicon\/\?pageUrl=|^https:|^data:image/, 'the icon is the tab\'s own, or Chrome\'s stored one for its address');
+      assert.equal(await marginOf(page), '52px', 'still only the strip');
+
       // Resting on the strip does nothing: nothing slides out over the site.
       await page.mouse.move(26, 400);
       await page.mouse.move(26, 420, { steps: 3 });

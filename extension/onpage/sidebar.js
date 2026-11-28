@@ -24,6 +24,7 @@ let recall = null;
 
 const EXPANDED_KEY = 'atlas.sidebar.expanded';
 const MAX_TAB_ROWS = 40;
+const STRIP_TABS = 8; // site icons per project on the folded strip
 const ICON = {
   chev: '<path d="M7 10l5 5 5-5"/>',
   chevr: '<path d="M10 7l5 5-5 5"/>',
@@ -61,6 +62,20 @@ function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function color(name) { return `var(--c-${COLORS.includes(name) ? name : 'grey'})`; }
+// A tab's own icon, the one Chrome shows on the tab (Drew, 2026-11-28: the sidebar should show the real
+// icon of each tab). Chrome's stored icon for the address is the fallback when the tab has none yet or
+// it fails to load (iconImg).
+function iconImg(t, cls = 'fav') {
+  const stored = favicon(t.url);
+  const live = /^(https:|data:image\/)/.test(t.favIconUrl || '') && !String(t.url || '').startsWith(chrome.runtime.getURL('')) ? t.favIconUrl : '';
+  return `<img class="${cls}" src="${esc(live || stored)}"${live ? ` data-fallback="${esc(stored)}"` : ''} alt="">`;
+}
+document.addEventListener('error', event => {
+  const img = event.target;
+  if (img?.localName !== 'img' || !img.dataset.fallback) return;
+  img.src = img.dataset.fallback;
+  delete img.dataset.fallback;
+}, true);
 function favicon(url) {
   // Atlas's own new tab and Pages have no site icon of their own: show Atlas's.
   if (String(url || '').startsWith(chrome.runtime.getURL(''))) return chrome.runtime.getURL('icons/atlas-32.png');
@@ -263,8 +278,9 @@ note.addEventListener('input', () => { fitNote(); if (quickDone.childElementCoun
 function renderList() {
   const all = projects();
   const here = hereId();
-  if (!state) { list.innerHTML = ''; return; }
+  if (!state) { list.innerHTML = ''; list.dataset.drawn = ''; return; }
   if (!all.length && editing?.kind !== 'new') {
+    list.dataset.drawn = '';
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
       A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
       Make one here, or <a href="#" data-act="import">bring your Arc spaces over</a>.</div>
@@ -291,9 +307,19 @@ function renderList() {
   const adder = editing?.kind === 'new'
     ? `<div class="inline" style="--pc:${color('blue')}"><span class="dot"></span><input data-edit="new" placeholder="Name the project" aria-label="New project name" maxlength="80"></div>`
     : `<button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>`;
-  list.innerHTML = rows.join('') + adder + openTabs();
-  focusEditor();
+  // Tabs loading elsewhere refresh the sidebar many times a second. Redrawing the same list would
+  // swallow a click landing mid-redraw and wipe a name being typed, so an unchanged list is left alone,
+  // and a changed one keeps what was typed in its name box.
+  const html = rows.join('') + adder + openTabs();
+  if (list.dataset.drawn === 'list' && drawnList === html) return;
+  const old = list.querySelector('input[data-edit]');
+  const kept = old && document.activeElement === old ? { kind: old.dataset.edit, value: old.value, start: old.selectionStart, end: old.selectionEnd } : null;
+  list.innerHTML = html;
+  list.dataset.drawn = 'list';
+  drawnList = html;
+  focusEditor(kept);
 }
+let drawnList = '';
 
 // Every tab open in this window that is in no project, below the projects, the way Arc and Edge
 // list the day's tabs under the pinned ones (BLD-85). A row switches to its tab, its x closes it,
@@ -302,7 +328,7 @@ function openTabs() {
   const tabs = state?.loose || [];
   const here = state?.here?.tabId;
   const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(tabTitle(t))}">
-      <img class="fav" src="${esc(favicon(t.url))}" alt="">
+      ${iconImg(t)}
       <span class="ttl">${esc(tabTitle(t))}</span>
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
@@ -323,7 +349,7 @@ function body(p, open, here) {
   if (open) {
     const shown = open.tabs.slice(0, MAX_TAB_ROWS);
     tabs = shown.map(t => `<div class="trow${t.active && p.id === here ? ' active' : ''}" data-act="tab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(t.title)}">
-        <img class="fav" src="${esc(favicon(t.url))}" alt="">
+        ${iconImg(t)}
         <span class="ttl">${esc(t.title)}</span>
         <button class="x" type="button" data-act="closetab" data-tab="${t.id}" aria-label="Close ${esc(t.title)}">${svg('x')}</button>
       </div>`).join('');
@@ -350,17 +376,33 @@ function body(p, open, here) {
 }
 
 function renderStrip() {
-  if (!narrow()) { strip.innerHTML = ''; return; }
+  if (!narrow()) { strip.innerHTML = ''; drawnStrip = ''; return; }
   const here = hereId();
-  strip.innerHTML = `<button class="iconbtn" type="button" data-act="unfold" title="Unfold the sidebar" aria-label="Unfold the sidebar">${svg('unfold')}</button>
+  const hereTab = state?.here?.tabId;
+  // Under each open project, its tabs as their own site icons, the way a folded tab bar shows them;
+  // then the tabs in no project. A closed project is just its color.
+  const tabIcon = (t, act) => `<button class="ticon${t.id === hereTab ? ' here' : ''}" type="button" data-act="${act}" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t, 'sfav')}</button>`;
+  const icons = (tabs, act) => tabs.slice(0, STRIP_TABS).map(t => tabIcon(t, act)).join('')
+    + (tabs.length > STRIP_TABS ? `<span class="tmore" title="${esc(plural(tabs.length - STRIP_TABS, 'more tab'))}">+${tabs.length - STRIP_TABS}</span>` : '');
+  const loose = state?.loose || [];
+  const html = `<button class="iconbtn" type="button" data-act="unfold" title="Unfold the sidebar" aria-label="Unfold the sidebar">${svg('unfold')}</button>
     <button class="iconbtn" type="button" data-act="searchfold" title="Search tabs and Pages" aria-label="Search tabs and Pages">${svg('search')}</button>
     <hr>
-    ${projects().map(p => `<button class="pbtn${p.id === here ? ' here' : ''}${openOf(p.id) ? '' : ' closed'}" type="button" style="--pc:${color(p.color)}"
-        data-act="openproj" data-id="${p.id}" title="${esc(nameOf(p))}" aria-label="${esc(nameOf(p))}"><span class="dot"></span></button>`).join('')}
+    ${projects().map(p => {
+      const open = openOf(p.id);
+      return `<button class="pbtn${p.id === here ? ' here' : ''}${open ? '' : ' closed'}" type="button" style="--pc:${color(p.color)}"
+        data-act="openproj" data-id="${p.id}" title="${esc(nameOf(p))}" aria-label="${esc(nameOf(p))}"><span class="dot"></span></button>${open ? icons(open.tabs, 'tab') : ''}`;
+    }).join('')}
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
+    ${loose.length ? `<hr>${icons(loose, 'ltab')}` : ''}
     ${stripRecall()}
     <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>`;
+  // Same as the list: an unchanged strip is not redrawn, so a click never lands mid-redraw.
+  if (html === drawnStrip) return;
+  strip.innerHTML = html;
+  drawnStrip = html;
 }
+let drawnStrip = '';
 
 // On the strip, a note about this site is one small marked icon at the bottom.
 function stripRecall() {
@@ -459,6 +501,7 @@ function renderResults() {
   const { groups, words } = search(q.value.trim());
   results = groups.flatMap(g => g.items);
   sel = Math.min(sel, Math.max(0, results.length - 1));
+  list.dataset.drawn = '';
   if (!results.length) { list.innerHTML = `<div class="noresults">Nothing matches “${esc(q.value.trim())}”.</div>`; return; }
   let i = 0;
   list.innerHTML = `<div class="rmeta">${plural(results.length, 'result')}</div>` +
@@ -514,11 +557,11 @@ clearBtn.addEventListener('click', event => { event.preventDefault(); q.value = 
 
 // ---- inline editors --------------------------------------------------------------------
 
-function focusEditor() {
+function focusEditor(kept = null) {
   const input = list.querySelector('input[data-edit]');
   if (!input) return;
   input.focus();
-  input.select();
+  if (kept?.kind === input.dataset.edit) { input.value = kept.value; input.setSelectionRange(kept.start, kept.end); } else input.select();
   input.addEventListener('keydown', async event => {
     if (event.key === 'Escape') { editing = null; render(); return; }
     if (event.key !== 'Enter') return;
@@ -538,7 +581,8 @@ function focusEditor() {
     } catch { /* footer shows it */ }
     soon(0);
   });
-  input.addEventListener('blur', () => { if (editing) { editing = null; setTimeout(render, 0); } });
+  // A redraw that replaces the box is not the person leaving it; only a real blur ends the edit.
+  input.addEventListener('blur', () => setTimeout(() => { if (input.isConnected && editing && document.activeElement !== input) { editing = null; render(); } }, 0));
 }
 
 // ---- menu ------------------------------------------------------------------------------

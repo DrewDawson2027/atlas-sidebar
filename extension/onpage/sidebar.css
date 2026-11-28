@@ -207,6 +207,11 @@ body.folded .strip { display: flex; }
 .strip .pbtn.here { background: var(--surface); box-shadow: var(--lift); }
 .strip .pbtn .dot { width: 11px; height: 11px; }
 .strip .pbtn.closed .dot { background: transparent; box-shadow: inset 0 0 0 2px var(--pc); }
+.strip .ticon { width: 32px; height: 30px; display: grid; place-items: center; border-radius: 7px; flex: none; }
+.strip .ticon:hover { background: var(--hover); }
+.strip .ticon.here { background: var(--surface); box-shadow: var(--lift); }
+.strip .sfav { width: 16px; height: 16px; border-radius: 3px; }
+.strip .tmore { font-size: 11px; color: var(--muted); line-height: 20px; flex: none; }
 /* The notes card steps aside while searching (folded is covered by .wide). */
 body:has(#q:not(:placeholder-shown)) #recall { display: none; }
 /* "Add this tab" names the site it adds, quietly, and never wraps (BLD-78). */
