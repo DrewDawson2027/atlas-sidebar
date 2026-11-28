@@ -84,7 +84,7 @@
     const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
     // The list starts as its strip and opens on a click, never on hover (Drew, 2026-11-28); someone
     // who opens it has folded: false saved.
-    return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth };
+    return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth, bare: value?.bare === true };
   }
   // With a note open on a site, the project list tucks to its 52px strip whenever the full rail would
   // leave the site too little room, so the note sits beside the site instead of over it. The strip's
@@ -94,8 +94,11 @@
   // and a message for the extension's origin would only log a warning; the load handler sends it.
   let frameReady = false;
   let sentTuck = null;
-  const tucks = s => !OWN && Boolean(s.note) && !s.folded && !keepWide && window.innerWidth - s.width - s.noteWidth < SITE_MIN;
-  const rail = s => (s.folded || tucks(s) ? STRIP : s.width);
+  const tucks = s => !OWN && Boolean(s.note) && !s.bare && !s.folded && !keepWide && window.innerWidth - s.width - s.noteWidth < SITE_MIN;
+  // "Just the note" (bare): with a note open, the project strip steps aside and only the note shows.
+  // Closing the note brings the strip back.
+  const bareNote = s => Boolean(s.note) && s.bare;
+  const rail = s => (bareNote(s) ? 0 : s.folded || tucks(s) ? STRIP : s.width);
   // The note covers the site only when pushing would leave it too narrow to read (FLOAT_MIN).
   const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < FLOAT_MIN;
   const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
@@ -154,8 +157,9 @@
   function layout(s) {
     const r = rail(s);
     frame.style.width = `${r}px`;
+    frame.hidden = r === 0;
     handle.style.left = `${r - 3}px`;
-    handle.hidden = s.folded || tucks(s);
+    handle.hidden = r === 0 || s.folded || tucks(s);
     tellTuck(tucks(s));
     const open = Boolean(s.note);
     host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');

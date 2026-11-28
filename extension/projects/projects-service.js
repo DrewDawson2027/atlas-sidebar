@@ -563,6 +563,7 @@ export function createProjectsService({
       if (typeof msg.folded === 'boolean') next.folded = msg.folded;
       if (Number.isFinite(msg.width)) next.width = msg.width;
       if (Number.isFinite(msg.noteWidth)) next.noteWidth = msg.noteWidth;
+      if (typeof msg.bare === 'boolean') next.bare = msg.bare;
       if (msg.note === null || (!site && typeof msg.note === 'string')) next.note = msg.note;
       await local.set({ [M.SIDEBAR_KEY]: M.normalizeSidebar(next) });
     });

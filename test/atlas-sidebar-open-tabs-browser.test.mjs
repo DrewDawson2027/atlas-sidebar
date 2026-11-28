@@ -34,6 +34,8 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       await lisbon.goto(`${base}/lisbon`);
       let frame = await until(() => sidebarFrame(lisbon));
       await frame.waitForSelector('[data-act="new"]');
+      // Headless Chrome may not have drawn a frame yet, so click targets can be stale; a screenshot draws one.
+      await lisbon.screenshot({ type: 'png' });
       await frame.click('[data-act="new"]');
       await frame.waitForSelector('input[data-edit="new"]');
       await frame.type('input[data-edit="new"]', 'Trip');

@@ -958,7 +958,23 @@ function embedBar() {
   close.title = 'Close the note';
   close.setAttribute('aria-label', 'Close the note');
   close.addEventListener('click', () => { void chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', note: null }).catch(() => {}); });
-  bar.append(open, close);
+  // "Just the note" hides the project strip while this note is open; "Show projects" brings it back.
+  const bare = el('button', 'embed-btn', 'Just the note');
+  bare.type = 'button';
+  bare.dataset.action = 'bare';
+  const paintBare = on => {
+    bare.textContent = on ? 'Show projects' : 'Just the note';
+    bare.title = on ? 'Show the project list beside this note' : 'Hide the project list and keep only this note';
+    bare.setAttribute('aria-pressed', String(Boolean(on)));
+  };
+  paintBare(false);
+  void storage.get('atlas.sidebar').then(v => paintBare(v?.['atlas.sidebar']?.bare === true)).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes['atlas.sidebar']) paintBare(changes['atlas.sidebar'].newValue?.bare === true); });
+  bare.addEventListener('click', () => {
+    const on = bare.getAttribute('aria-pressed') !== 'true';
+    void chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', bare: on }).catch(() => {});
+  });
+  bar.append(bare, open, close);
   return bar;
 }
 

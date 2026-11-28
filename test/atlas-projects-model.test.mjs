@@ -201,7 +201,7 @@ test('restorePlan: ask offers, all brings back, none brings nothing; per-project
 });
 
 test('sidebar settings clamp width and compute the space taken from the page', () => {
-  assert.deepEqual(M.normalizeSidebar(undefined), { shown: true, folded: true, width: M.SIDEBAR_DEFAULT, note: null, noteWidth: M.NOTE_DEFAULT });
+  assert.deepEqual(M.normalizeSidebar(undefined), { shown: true, folded: true, width: M.SIDEBAR_DEFAULT, note: null, noteWidth: M.NOTE_DEFAULT, bare: false });
   assert.equal(M.normalizeSidebar({ width: 10 }).width, M.SIDEBAR_MIN);
   assert.equal(M.normalizeSidebar({ width: 9999 }).width, M.SIDEBAR_MAX);
   assert.equal(M.normalizeSidebar({ width: 333.6 }).width, 334);
@@ -220,6 +220,8 @@ test('an open note keeps a page id and a clamped width, and the site gives up it
   assert.equal(M.normalizeSidebar({ note: 'page-ab12', noteWidth: 9999 }).noteWidth, M.NOTE_MAX);
   assert.equal(M.sidebarSpace({ folded: false, width: 300, note: 'page-ab12', noteWidth: 400 }), 700);
   assert.equal(M.sidebarSpace({ folded: true, note: 'page-ab12', noteWidth: 400 }), M.STRIP_WIDTH + 400);
+  assert.equal(M.sidebarSpace({ folded: true, note: 'page-ab12', noteWidth: 400, bare: true }), 400, 'Just the note: no strip');
+  assert.equal(M.sidebarSpace({ folded: true, note: null, bare: true }), M.STRIP_WIDTH, 'no note: the strip is back');
   assert.equal(M.sidebarSpace({ shown: false, note: 'page-ab12', noteWidth: 400 }), 0);
 });
 

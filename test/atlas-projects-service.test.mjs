@@ -200,7 +200,7 @@ test('only Atlas pages may drive projects; a website content script may only mov
   assert.equal(other.ok, false);
   const moved = await send(chrome, { type: 'atlas.sidebar.set', width: 9999, folded: true, evil: 1 }, site);
   assert.equal(moved.ok, true);
-  assert.deepEqual((await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY], { shown: true, folded: true, width: M.SIDEBAR_MAX, note: null, noteWidth: M.NOTE_DEFAULT });
+  assert.deepEqual((await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY], { shown: true, folded: true, width: M.SIDEBAR_MAX, note: null, noteWidth: M.NOTE_DEFAULT, bare: false });
   // A website may close the note panel or resize it, but never choose which page it shows.
   await chrome.storage.local.set({ [M.SIDEBAR_KEY]: { note: 'page-mine' } });
   await send(chrome, { type: 'atlas.sidebar.set', note: 'page-other', noteWidth: 500 }, site);

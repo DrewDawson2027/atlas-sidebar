@@ -325,12 +325,14 @@ export function normalizeSidebar(value) {
   const width = Number.isFinite(value?.width) ? Math.round(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, value.width))) : SIDEBAR_DEFAULT;
   const note = typeof value?.note === 'string' && NOTE_ID.test(value.note) ? value.note : null;
   const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
-  return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth };
+  // bare: with a note open, only the note shows, without the project strip (Drew, 2026-11-28).
+  return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth, bare: value?.bare === true };
 }
 
 // Pixels the sidebar takes from the page.
 export function sidebarSpace(sidebar) {
   const s = normalizeSidebar(sidebar);
   if (!s.shown) return 0;
+  if (s.note && s.bare) return s.noteWidth;
   return (s.folded ? STRIP_WIDTH : s.width) + (s.note ? s.noteWidth : 0);
 }
