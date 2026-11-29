@@ -118,12 +118,17 @@ test('a note opens beside the site in the same tab, closes with its x and resize
       await page.setViewport({ width: 1280, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '352px' && '352px'), '352px', 'at 1280 the note is still beside the site');
 
-      // Only a window too narrow for the strip and the note (BLD-74; under 1112) floats the note
-      // over the site's left edge, and it goes back beside when there is room.
+      // A small window never puts the note over the site (Drew, 2026-11-28: a note over YouTube at
+      // 1100 "looks so weird"). The note narrows so the site keeps 800 (1100 - 52 - 248 -> 260 floor),
+      // and in a smaller window still it stays beside the site at its 260 floor.
+      await page.setViewport({ width: 1100, height: 900 });
+      assert.equal(await until(async () => (await marginOf(page)) === '312px' && '312px'), '312px', 'at 1100 the strip plus a 260 note push the site');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(330, 400)?.localName === 'atlas-sidebar'), false, 'the site starts after the note');
       await page.setViewport({ width: 1000, height: 900 });
-      assert.ok(noteFrame(page), 'the note is still open, floating');
-      const covered = await until(async () => (await page.evaluate(() => document.elementFromPoint(250, 400)?.localName)) === 'atlas-sidebar' && 'atlas-sidebar');
-      assert.equal(covered, 'atlas-sidebar', 'the floating note is drawn over the site');
+      assert.ok(noteFrame(page), 'the note is still open');
+      assert.equal(await until(async () => (await marginOf(page)) === '312px' && '312px'), '312px', 'at 1000 the note still pushes, it does not float');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(330, 400)?.localName === 'atlas-sidebar'), false, 'nothing of Atlas covers the site');
+      assert.equal((await sidebarState(seed))?.noteWidth, 300, 'the saved note width is untouched');
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', folded: false }));
       await page.setViewport({ width: 1800, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'with room again, the note is beside the site');

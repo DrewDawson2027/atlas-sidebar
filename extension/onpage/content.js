@@ -7,8 +7,8 @@
 //      its own resize handle. The note is written there, beside the site, in the same tab.
 //   2. A left margin on <html> the width of the sidebar plus any open note, so the page sits
 //      beside them instead of under them. The margin goes away in fullscreen and when Atlas is hidden.
-//      When the window leaves the site under SITE_MIN with the note beside it, the note floats over
-//      the site's left edge and the margin is the rail's alone (BLD-74).
+//      The note never covers the site: in a small window it narrows (down to NOTE_MIN) so the site
+//      keeps SITE_ROOM, and below that the site reflows into its own narrow layout (Drew, 2026-11-28).
 //   3. Bars pinned to the window (position:fixed, or absolute against the window, like
 //      YouTube's top bar) ignore that margin, so each one that starts left of the sidebar's
 //      edge gets a data-atlas-shift marker, and one stylesheet inside <atlas-sidebar> moves
@@ -48,10 +48,10 @@
   // Below SITE_MIN pixels left for the site, an open note tucks the project list to its strip, so a
   // 1440-wide window keeps 1440 - 52 - 300 = 1088 for the site.
   const SITE_MIN = 960;
-  // Below FLOAT_MIN, pushing would squeeze the site so far that it wraps and overlaps (BLD-74), so
-  // the note floats over the site's left edge instead. Kept low because covering the site is what
-  // people mind most (Drew, 2026-11-28): a 1280 window with a note still pushes (928 left).
-  const FLOAT_MIN = 760;
+  // In a window too small for the strip, the note and SITE_ROOM, the note narrows toward NOTE_MIN
+  // instead of floating over the site (Drew, 2026-11-28: a note lying over YouTube at 1100 "looks so
+  // weird"). Sites have their own layout for narrow windows; a panel on top of one looks broken.
+  const SITE_ROOM = 800;
   // Atlas's own pages (the new tab and a Page in its own tab) are built for any width, so the note
   // always sits beside them and never covers them.
   const OWN = location.protocol === 'chrome-extension:';
@@ -99,9 +99,10 @@
   // Closing the note brings the strip back.
   const bareNote = s => Boolean(s.note) && s.bare;
   const rail = s => (bareNote(s) ? 0 : s.folded || tucks(s) ? STRIP : s.width);
-  // The note covers the site only when pushing would leave it too narrow to read (FLOAT_MIN).
-  const floats = s => !OWN && Boolean(s.note) && window.innerWidth - rail(s) - s.noteWidth < FLOAT_MIN;
-  const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note && !floats(s) ? s.noteWidth : 0));
+  // The width the note is drawn at: the saved width, narrowed in a small window so the site keeps
+  // SITE_ROOM, never under NOTE_MIN. The saved width is untouched, so a wider window gets it back.
+  const noteW = s => (OWN ? s.noteWidth : Math.max(NOTE_MIN, Math.min(s.noteWidth, window.innerWidth - rail(s) - SITE_ROOM)));
+  const space = s => (!s.shown || document.fullscreenElement ? 0 : rail(s) + (s.note ? noteW(s) : 0));
 
   function build() {
     host = document.createElement('atlas-sidebar');
@@ -114,7 +115,6 @@
       [hidden] { display: none !important; } /* the iframe rule below sets display, which would beat the hidden attribute */
       iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; color-scheme: light dark; background: transparent; }
       iframe.note { background: Canvas; border-right: 1px solid rgba(127, 127, 127, .28); box-sizing: border-box; }
-      iframe.note.floating { box-shadow: 14px 0 36px rgba(0, 0, 0, .22), 3px 0 8px rgba(0, 0, 0, .12); border-right-color: rgba(127, 127, 127, .45); }
       .grip { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
       .grip:hover, .grip.on { background: rgba(29, 79, 145, .35); }
       .shield { position: absolute; inset: 0; display: none; cursor: col-resize; }
@@ -162,14 +162,14 @@
     handle.hidden = r === 0 || s.folded || tucks(s);
     tellTuck(tucks(s));
     const open = Boolean(s.note);
-    host.style.setProperty('width', `${r + (open ? s.noteWidth : 0)}px`, 'important');
-    noteFrame.classList.toggle('floating', floats(s));
+    const nw = noteW(s);
+    host.style.setProperty('width', `${r + (open ? nw : 0)}px`, 'important');
     noteFrame.hidden = !open;
     noteGrip.hidden = !open;
     if (open) {
       noteFrame.style.left = `${r}px`;
-      noteFrame.style.width = `${s.noteWidth}px`;
-      noteGrip.style.left = `${r + s.noteWidth - 3}px`;
+      noteFrame.style.width = `${nw}px`;
+      noteGrip.style.left = `${r + nw - 3}px`;
     }
     if (s.note === shownNote) return;
     shownNote = s.note;
@@ -535,7 +535,8 @@
       event.preventDefault();
       dragging = true;
       startX = event.clientX;
-      startW = current[key];
+      // A note narrowed to fit a small window is dragged from the width it is drawn at.
+      startW = key === 'noteWidth' ? noteW(current) : current[key];
       size = startW;
       grip.setPointerCapture(event.pointerId);
       grip.classList.add('on');
