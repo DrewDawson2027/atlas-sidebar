@@ -20,7 +20,7 @@ import { SESSION_KEY as AGENT_TABS_KEY } from '../agent-tabs/agent-tabs-model.js
 export const LOCK = 'atlas.projects.write';
 export const PENDING_KEY = 'atlas.welcome.pending'; // chrome.storage.session: { offer: [ids], restored: [ids], at }
 export const WELCOME_PATH = 'projects/welcome.html';
-export const NEWTAB_PATH = 'newtab/newtab.html';
+export const NEWTAB_PATH = 'newtab.html';
 export const SYNC_DELAY_MS = 400;
 // When Chrome was last seen running, for Welcome back's "Chrome closed at 11:42 AM today".
 // A service worker hears nothing when Chrome quits, so a one-minute alarm and every sync

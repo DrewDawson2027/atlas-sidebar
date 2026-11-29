@@ -18,9 +18,6 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "chrome_url_overrides": {
-    "newtab": "newtab/newtab.html"
-  },
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -28,9 +25,7 @@
     "tabGroups",
     "alarms",
     "notifications",
-    "favicon",
-    "search",
-    "topSites"
+    "favicon"
   ],
   "content_scripts": [
     {

@@ -1,0 +1,38 @@
+/* Atlas new tab: the sidebar stays (onpage/content.js); the page itself only lists the Pages
+   written in last. Same colors and type as the sidebar. */
+:root {
+  --bg: #fafaf9; --surface: #ffffff; --field: rgba(0, 0, 0, .045);
+  --text: #1d1d1f; --muted: #66666b; --faint: #96969b; --border2: #d4d4cf; --hover: rgba(0, 0, 0, .045);
+  --lift: 0 1px 2px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .1);
+  --c-grey: #5f6368; --c-blue: #1a5fc8; --c-red: #c5221f; --c-yellow: #b06d00; --c-green: #137333;
+  --c-pink: #b8186b; --c-purple: #8430ce; --c-cyan: #00737a; --c-orange: #c25a0a;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --surface: #242427; --field: rgba(255, 255, 255, .06);
+    --text: #ececee; --muted: #a3a3a8; --faint: #7d7d83; --border2: #3c3c41; --hover: rgba(255, 255, 255, .05);
+    --lift: 0 1px 2px rgba(0, 0, 0, .4), 0 0 0 .5px rgba(255, 255, 255, .09);
+    --c-grey: #9aa0a6; --c-blue: #8ab4f8; --c-red: #f28b82; --c-yellow: #fdd663; --c-green: #81c995;
+    --c-pink: #ff8bcb; --c-purple: #c58af9; --c-cyan: #78d9ec; --c-orange: #fcad70;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.start { width: min(600px, calc(100% - 48px)); margin: 0 auto; padding-top: 22vh; }
+.recent { margin: 0; }
+.recent h2 { font-size: 12px; font-weight: 500; color: var(--faint); margin: 0 0 6px 10px; }
+.recent ul { list-style: none; margin: 0; padding: 0; }
+.recent button { width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px;
+  background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.recent button:hover, .recent button:focus-visible { background: var(--hover); outline: 0; }
+.recent .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .p { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; flex: none; max-width: 40%; }
+.recent .p span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pc); flex: none; }
+.recent .w { color: var(--faint); font-size: 12px; flex: none; width: 64px; text-align: right; }
+.recent .doc { width: 16px; height: 16px; color: var(--muted); }
+.first { margin: 0 0 0 10px; color: var(--faint); font-size: 13px; }

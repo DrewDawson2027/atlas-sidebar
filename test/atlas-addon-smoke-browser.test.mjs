@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { extension, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
-const PAGES = ['newtab/newtab.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
+const PAGES = ['projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
 
 test('every extension page opens with no error or missing file', { skip, timeout: 120_000 }, async () => {
   await withExtension(async ({ browser, base }) => {
@@ -32,33 +32,16 @@ test('every extension page opens with no error or missing file', { skip, timeout
   });
 });
 
-// Drew, 2026-11-28: a new tab should look like Chrome's own, not an Atlas page. Drew, 2026-11-26 and
-// 2026-11-29: the sidebar must not vanish on a new tab. Chrome lets no add-on draw on its own new tab,
-// so Atlas's new tab copies Chrome's layout (a search box over the most visited sites), lists nothing
-// of Atlas's own, and the sidebar sits beside it.
-test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeout: 60_000 }, async () => {
+// Drew, 2026-11-28: every new tab was Atlas's page, and Chrome asked "Change back to Google?" each
+// time. A new tab is Chrome's own again: the manifest overrides nothing, so there is no prompt.
+test('a new tab is Chrome\'s own page, not Atlas\'s', { skip, timeout: 60_000 }, async () => {
   await withExtension(async ({ browser, seed }) => {
-    await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 300, note: null, noteWidth: 400 } }));
+    const manifest = await seed.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.chrome_url_overrides, undefined, 'Atlas does not replace the new tab page');
     const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
     await page.goto('chrome://newtab/');
     await sleep(800);
-    assert.match(page.url(), /newtab\/newtab\.html|chrome:\/\/newtab/);
-    assert.equal(await page.title(), 'New Tab');
-    const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
-    assert.ok(frame, 'the sidebar is on the new tab');
-    await frame.waitForSelector('[data-act="new"]');
-    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search or type a URL', 'a search box like Chrome\'s');
-    assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');
-    assert.equal(await page.$('#recent'), null, 'and no Atlas list of its own');
-    assert.ok((await page.content()).indexOf('Your recent Pages') === -1);
-    // An address opens it; anything else is a search with the browser's search engine.
-    await page.type('#q', 'example.com');
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(() => location.hostname === 'example.com', { timeout: 15_000 }).catch(() => {});
-    assert.match(page.url(), /^https:\/\/example\.com\//);
-    assert.deepEqual(errors, []);
+    assert.ok(!page.url().startsWith('chrome-extension://'), `the new tab is Chrome's (${page.url()})`);
   });
 });
 
