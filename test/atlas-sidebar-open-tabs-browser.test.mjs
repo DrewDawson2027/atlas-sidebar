@@ -1,8 +1,8 @@
 // Hands-on test, 2026-11-26: Gmail and an NBA search were open beside a project's tab, and the
 // sidebar showed only "New project · 1 tab", so the tabs a person has open were nowhere in it
 // (BLD-85). In a real Chromium with the extension: the sidebar lists this window's tabs that are
-// in no project under "Open tabs", a click switches to one, its x closes it, "New tab" opens one,
-// search finds them, and a tab that joins a project leaves the list. Skipped when puppeteer-core or
+// in no project under "Open tabs", a click switches to one, its x closes it, a blank new tab is
+// left out, search finds them, and a tab that joins a project leaves the list. Skipped when puppeteer-core or
 // the browser is not installed.
 import http from 'node:http';
 import test from 'node:test';
@@ -71,9 +71,13 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       assert.ok(await until(async () => (await browser.pages()).length === before - 1), 'the tab closed');
       assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('nba - Site')), 'and left the list');
 
-      // New tab opens one.
-      await mailFrame.$eval('.tabsec [data-act="newtab"]', el => el.click());
-      assert.ok(await until(async () => (await browser.pages()).length === before), 'New tab opened a tab');
+      // A blank new tab is not listed, and the list has no New tab button of its own: tabs open with
+      // Chrome's +, and only notes are added in the sidebar (Drew, 2026-11-28).
+      const blank = await browser.newPage();
+      await sleep(800);
+      assert.ok(!(await openTabs(mailFrame)).some(t => /^(New Tab|New tab|about:blank)$/.test(t)), 'the blank tab is left out');
+      assert.equal(await mailFrame.$('[data-act="newtab"]'), null, 'no New tab row');
+      await blank.close();
 
       // A tab that joins a project leaves the open tabs.
       await mailFrame.$$eval('[data-act="addtab"]', els => els[0]?.click());

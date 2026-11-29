@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { extension, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
-const PAGES = ['newtab/newtab.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
+const PAGES = ['projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
 
 test('every extension page opens with no error or missing file', { skip, timeout: 120_000 }, async () => {
   await withExtension(async ({ browser, base }) => {
@@ -32,22 +32,16 @@ test('every extension page opens with no error or missing file', { skip, timeout
   });
 });
 
-// Drew, 2026-11-26: the sidebar vanished on a new tab, where Chrome lets no add-on draw on its own page.
-test('a new tab is the Atlas page, with the sidebar on it', { skip, timeout: 60_000 }, async () => {
+// Drew, 2026-11-28: every new tab was Atlas's page, and Chrome asked "Change back to Google?" each
+// time. A new tab is Chrome's own again: the manifest overrides nothing, so there is no prompt.
+test('a new tab is Chrome\'s own page, not Atlas\'s', { skip, timeout: 60_000 }, async () => {
   await withExtension(async ({ browser, seed }) => {
-    await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 300, note: null, noteWidth: 400 } }));
+    const manifest = await seed.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.chrome_url_overrides, undefined, 'Atlas does not replace the new tab page');
     const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
     await page.goto('chrome://newtab/');
     await sleep(800);
-    assert.match(page.url(), /newtab\/newtab\.html|chrome:\/\/newtab/);
-    assert.equal(await page.title(), 'New Tab');
-    const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
-    assert.ok(frame, 'the sidebar is on the new tab');
-    await frame.waitForSelector('[data-act="new"]');
-    assert.equal(await page.$('input'), null, 'and no search box of its own: Chrome puts typing in the address bar (Drew, 2026-11-26)');
-    assert.deepEqual(errors, []);
+    assert.ok(!page.url().startsWith('chrome-extension://'), `the new tab is Chrome's (${page.url()})`);
   });
 });
 

@@ -332,11 +332,11 @@ function openTabs() {
       <span class="ttl">${esc(tabTitle(t))}</span>
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
+  if (!tabs.length) return '';
   const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
   return `<section class="tabsec" aria-label="Open tabs">
-    <div class="label">Open tabs${tabs.length ? `<span class="n">${tabs.length}</span>` : ''}</div>
+    <div class="label">Open tabs<span class="n">${tabs.length}</span></div>
     ${rows}${more}
-    <button class="addrow" type="button" data-act="newtab">${svg('plus')}New tab</button>
   </section>`;
 }
 
@@ -679,7 +679,6 @@ async function act(el, event) {
     case 'openproj': await send('atlas.projects.open', { id }); return;
     case 'ltab': await chrome.tabs.update(Number(el.dataset.tab), { active: true }); return;
     case 'lclose': event.stopPropagation(); await chrome.tabs.remove(Number(el.dataset.tab)); return;
-    case 'newtab': await chrome.tabs.create({}); return;
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
     case 'newpage': await send('atlas.projects.newPage', { id, inPlace: true }); return;
