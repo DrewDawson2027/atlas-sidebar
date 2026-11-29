@@ -113,6 +113,7 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       await page.mouse.click(26, 600);
       assert.equal(await until(async () => (await marginOf(page)) === '240px' && '240px'), '240px', 'a click opens it again');
       await until(() => sideFrame(page).evaluate(() => !document.body.classList.contains('folded')));
+      await page.screenshot({ type: 'png' });
       await sideFrame(page).click('#hide');
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'the list\'s hide button turns it off too');
     });

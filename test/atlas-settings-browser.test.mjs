@@ -1,5 +1,5 @@
 // Drew, 2026-11-29: "we should have a settings icon that leads to a settings page at the bottom" of
-// the sidebar. The gear sits at the bottom of the strip and beside Hide in the open list; it opens
+// the sidebar. The gear sits at the bottom of the strip and in the open list's bottom bar; it opens
 // Settings, whose switches and sliders change Atlas everywhere. Skipped when puppeteer-core or the
 // browser is not installed.
 import http from 'node:http';
@@ -71,11 +71,21 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
       await page.bringToFront();
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'and on brings it back');
 
-      // The open list has the gear beside Hide.
+      // Drew, 2026-11-29: the top row (search, fold, hide, gear) felt cluttered. The top keeps search and
+      // fold; Settings and Hide sit in a bar at the bottom of the open list, each with its name.
       await page.screenshot({ type: 'png' });
       await page.mouse.click(26, 600);
       await until(async () => (await marginOf(page)) === '320px');
-      assert.ok(await sideFrame(page).$('#settings'), 'the open list has a Settings button');
+      const open = sideFrame(page);
+      await open.waitForSelector('.bar #settings');
+      const layout = await open.evaluate(() => ({
+        top: [...document.querySelectorAll('.top > *')].map(e => e.id || e.className),
+        bar: [...document.querySelectorAll('.bar button')].map(b => [b.id, b.textContent.trim()]),
+        barBottom: document.querySelector('.bar').getBoundingClientRect().bottom, height: innerHeight,
+      }));
+      assert.deepEqual(layout.top, ['search', 'fold'], 'the top row is only search and fold');
+      assert.deepEqual(layout.bar, [['settings', 'Settings'], ['hide', 'Hide']], 'Settings and Hide are named, at the bottom');
+      assert.ok(layout.height - layout.barBottom < 2, 'the bar sits at the very bottom of the sidebar');
       await settings.close();
     });
   } finally {

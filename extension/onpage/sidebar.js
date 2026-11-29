@@ -254,7 +254,8 @@ function renderQuick() {
   if (!target) return;
   const where = target.page ? (target.page.title || 'Untitled') : `a new Page in ${nameOf(target.project)}`;
   quickTo.textContent = `Quick note to ${where}`;
-  note.placeholder = `Jot a note in ${where}`;
+  // One short line, so it never wraps and gets cut off in the one-line box; the label keeps the full name.
+  note.placeholder = target.page ? `Jot a note in ${target.page.title || 'Untitled'}` : `Jot a note for ${nameOf(target.project)}`;
 }
 // The box is one line until there is more to show, and grows with the text up to its CSS max-height.
 function fitNote() {
@@ -733,7 +734,6 @@ $('#fold').addEventListener('click', () => {
 });
 $('#hide').addEventListener('click', hideSidebar);
 $('#hide').title = HIDE_TIP;
-$('#hide').setAttribute('aria-label', HIDE_TIP);
 $('#settings').addEventListener('click', () => void chrome.tabs.create({ url: chrome.runtime.getURL('projects/settings.html') }));
 
 // ---- drag to reorder -------------------------------------------------------------------
