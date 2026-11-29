@@ -55,7 +55,7 @@ let pageHits = { q: '', hits: {} }; // words found inside Pages for the current 
 
 // ---- small helpers ---------------------------------------------------------------------
 
-const HIDE_TIP = 'Hide Atlas on every site. Show Atlas, a small tab at the left edge, brings it back.';
+const HIDE_TIP = 'Hide Atlas on every site. The Show Atlas button in the bottom-left corner brings it back.';
 // Settings (Drew, 2026-11-29): a gear at the bottom of the strip, and beside Hide in the open list.
 const SETTINGS_TIP = 'Atlas settings';
 // atlas.prefs, written by the Settings page: recall: false turns off "Your note in ..." on sites.
@@ -71,6 +71,8 @@ function color(name) { return `var(--c-${COLORS.includes(name) ? name : 'grey'})
 // icon of each tab). Chrome's stored icon for the address is the fallback when the tab has none yet or
 // it fails to load (iconImg).
 function iconImg(t, cls = 'fav') {
+  // A new tab has no site yet: a plain page outline, like the blank icon Chrome draws, never Atlas's A.
+  if (t.blank) return `<svg class="${cls} blankfav" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.75h5.25L12.5 5v9.25H4z"/><path d="M9.25 1.75V5h3.25"/></svg>`;
   const stored = favicon(t.url);
   const live = /^(https:|data:image\/)/.test(t.favIconUrl || '') && !String(t.url || '').startsWith(chrome.runtime.getURL('')) ? t.favIconUrl : '';
   return `<img class="${cls}" src="${esc(live || stored)}"${live ? ` data-fallback="${esc(stored)}"` : ''} alt="">`;
@@ -92,7 +94,7 @@ function favicon(url) {
   } catch { return ''; }
 }
 // A blank tab has no title worth showing ("about:blank"), so it reads as the new tab it is.
-const tabTitle = t => (!t.title || /^(about:blank|new tab)$/i.test(t.title) ? 'New tab' : t.title);
+const tabTitle = t => (!t.title || /^(about:blank|new tab)$/i.test(t.title) ? 'New Tab' : t.title);
 function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
 // A group made outside Atlas has no name; it is called after its first site instead of
 // "Untitled project", which reads like an error.
@@ -161,10 +163,9 @@ const narrow = () => sidebar.folded || tucked;
 strip.addEventListener('click', event => {
   if (event.target === strip || event.target.localName === 'hr') void act(strip.querySelector('[data-act="unfold"]'), event).catch(() => {});
 });
-// Hiding takes Atlas off every site until Show Atlas (a tab at the left edge), the toolbar button or the shortcut brings it back; the
-// site's tab shows a short note saying how (content.js).
+// Hiding takes Atlas off every site until the Show Atlas button in the bottom-left corner (content.js),
+// the toolbar button or the shortcut brings it back. No note pops up (Drew, 2026-11-29: "annoying").
 function hideSidebar() {
-  window.parent.postMessage({ atlasHiding: true }, '*');
   void send('atlas.sidebar.set', { shown: false }).catch(() => {});
 }
 window.addEventListener('message', event => {

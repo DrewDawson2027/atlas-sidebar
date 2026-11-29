@@ -61,11 +61,11 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
       assert.deepEqual(await until(() => seed.evaluate(async () => (await chrome.storage.local.get('atlas.prefs'))['atlas.prefs'])), { recall: false, remind: false });
       assert.equal(await settings.$eval('#recall', b => b.getAttribute('aria-checked')), 'false');
 
-      // Show Atlas off hides it on the site, with the Show Atlas tab left at the edge.
+      // Show Atlas off hides it on the site, with the Show Atlas button left in the bottom-left corner.
       await settings.click('#shown');
       await page.bringToFront();
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'Show Atlas off hides it on sites');
-      assert.equal(await page.evaluate(() => document.elementFromPoint(5, 450)?.localName), 'atlas-peek');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(26, innerHeight - 28)?.localName), 'atlas-peek');
       await settings.bringToFront();
       await settings.click('#shown');
       await page.bringToFront();

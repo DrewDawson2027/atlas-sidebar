@@ -63,6 +63,9 @@ test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeo
     assert.ok(!page.frames().some(f => /pages\/page\.html/.test(f.url())), 'but not the open note, which waits for the next site');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).marginLeft), '300px');
     await frame.waitForSelector('[data-act="new"]');
+    // The new tab is in Open tabs at once, as New Tab with a plain page icon (Drew, 2026-11-29: it
+    // didn't show until something was searched).
+    await frame.waitForFunction(() => [...document.querySelectorAll('.trow.loose')].some(r => /New Tab/.test(r.textContent) && r.querySelector('svg.blankfav')), { timeout: 8000 });
     assert.equal(await page.$eval('#q', i => i.placeholder), 'Search Google or type a URL', 'a search box like Chrome\'s');
     assert.ok(await page.$('.logo'), 'the Google logo, as on Chrome\'s own');
     assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');

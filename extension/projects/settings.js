@@ -43,7 +43,7 @@ async function setPref(key, on) {
 $('#shown').addEventListener('click', async () => {
   const on = $('#shown').getAttribute('aria-checked') !== 'true';
   sw($('#shown'), on);
-  try { await send('atlas.sidebar.set', { shown: on }); saved(on ? 'Atlas shows on websites.' : 'Atlas is hidden. Show Atlas at the left edge of a site brings it back.'); }
+  try { await send('atlas.sidebar.set', { shown: on }); saved(on ? 'Atlas shows on websites.' : 'Atlas is hidden. Show Atlas in the bottom-left corner of a site brings it back.'); }
   catch (error) { saved(error.message, true); void readAll(); }
 });
 for (const [id, out, key] of [['#width', '#width-out', 'width'], ['#note-width', '#note-out', 'noteWidth']]) {

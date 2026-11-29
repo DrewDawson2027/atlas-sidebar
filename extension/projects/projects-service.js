@@ -179,6 +179,7 @@ export function createProjectsService({
     return pendingSnapshot;
   }
 
+  const blankTab = t => { const u = t.url || t.pendingUrl || ''; return !u || u === newTabPage() || /^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(u); };
   const tabRow = t => ({ id: t.id, title: t.title || t.url || t.pendingUrl || 'New tab', url: t.url || t.pendingUrl || '', favIconUrl: safeIcon(t.favIconUrl), active: Boolean(t.active), pinned: Boolean(t.pinned) });
 
   async function state(sender) {
@@ -200,11 +201,11 @@ export function createProjectsService({
     const inProject = new Set(Object.values(open).map(o => o.groupId));
     const hidden = new Set(skip);
     const win = Number.isInteger(sender?.tab?.windowId) ? sender.tab.windowId : (windows.find(w => w.focused && !w.incognito) || windows.find(w => !w.incognito))?.id;
-    // A blank new tab is left out: it holds nothing yet, and listing it made the sidebar look like
-    // it was adding notes (Drew, 2026-11-28). It shows up once a site loads in it.
-    const blank = t => { const u = t.url || t.pendingUrl || ''; return !u || u === newTabPage() || /^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(u); };
-    const loose = tabs.filter(t => t.windowId === win && !inProject.has(t.groupId) && !hidden.has(t.groupId) && !blank(t))
-      .sort((a, b) => a.index - b.index).map(tabRow);
+    // A new tab is listed as soon as it opens, as New Tab, the way Chrome's tab strip shows it
+    // (Drew, 2026-11-29: "when you add a new tab it doesn't show until you search something"). It is
+    // marked blank so the sidebar draws a plain page icon for it and never Atlas's own.
+    const loose = tabs.filter(t => t.windowId === win && !inProject.has(t.groupId) && !hidden.has(t.groupId))
+      .sort((a, b) => a.index - b.index).map(t => (blankTab(t) ? { ...tabRow(t), title: 'New Tab', blank: true, favIconUrl: '' } : tabRow(t)));
     const here = sender?.tab ? { tabId: sender.tab.id, windowId: sender.tab.windowId, groupId: sender.tab.groupId ?? -1, url: sender.tab.url || '' } : null;
     return { ok: true, model, open, loose, here, pages: await pagesFor(model), sidebar: await sidebar(), welcome: await welcome() };
   }

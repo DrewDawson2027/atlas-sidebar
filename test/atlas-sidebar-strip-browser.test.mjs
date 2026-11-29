@@ -78,25 +78,27 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'hidden, the site has the whole window');
       assert.equal(await at(page, 26), 'site', 'nothing of Atlas is drawn');
       assert.equal((await seed.evaluate(async () => (await chrome.storage.local.get('atlas.sidebar'))['atlas.sidebar']))?.shown, false, 'hidden is saved for every site');
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector('atlas-hint'))), true, 'the hint shows on this tab');
+      // Drew, 2026-11-29: no note pops up when Atlas hides ("annoying"), and hidden must not mean gone,
+      // since people won't remember the shortcut. Every site keeps one small round Show Atlas button in
+      // its bottom-left corner, where the strip's own buttons were.
+      await sleep(400);
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('atlas-hint'))), false, 'no note pops up');
+      const corner = p => p.evaluate(() => document.elementFromPoint(26, innerHeight - 28)?.localName);
       const other = await browser.newPage();
       await other.goto(url);
       await sleep(800);
       assert.equal(await marginOf(other), '0px', 'and on a newly opened site too');
-      assert.equal(await other.evaluate(() => Boolean(document.querySelector('atlas-hint'))), false, 'only the tab that hid it shows the hint');
-      // Drew, 2026-11-29: hidden must not mean gone, since people won't remember the shortcut. Every
-      // site keeps a 12px Show Atlas tab at its left edge, and the hint points to it.
-      assert.equal(await other.evaluate(() => document.elementFromPoint(5, innerHeight / 2)?.localName), 'atlas-peek', 'a newly opened site has the Show Atlas tab too');
+      assert.equal(await corner(other), 'atlas-peek', 'a newly opened site has the Show Atlas button too');
       await other.close();
       await page.bringToFront(); // input goes to the tab in front
-      assert.equal(await page.evaluate(() => document.elementFromPoint(5, 450)?.localName), 'atlas-peek', 'the Show Atlas tab sits at the left edge');
-      assert.equal(await page.evaluate(() => document.elementFromPoint(20, 450)?.localName === 'atlas-peek'), false, 'and is only 12px wide');
-      assert.match(await page.evaluate(() => document.querySelector('atlas-hint') ? 'hint' : ''), /hint/);
+      assert.equal(await corner(page), 'atlas-peek', 'the Show Atlas button sits in the bottom-left corner');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(26, innerHeight - 60)?.localName === 'atlas-peek'), false, 'and is small');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(5, innerHeight / 2)?.localName === 'atlas-peek'), false, 'nothing sits on the middle of the left edge');
 
-      // Clicking it brings Atlas back as its strip, and the tab goes away.
-      await page.mouse.click(5, 450);
+      // Clicking it brings Atlas back as its strip, and the button goes away.
+      await page.mouse.click(26, 900 - 28);
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'Show Atlas brings back the strip');
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector('atlas-peek')?.isConnected)), false, 'and the tab is gone');
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('atlas-peek')?.isConnected)), false, 'and the button is gone');
 
       // The toolbar button and Alt+Shift+S both run the same toggle.
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: false }));

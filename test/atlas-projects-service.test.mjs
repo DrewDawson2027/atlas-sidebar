@@ -459,7 +459,10 @@ test('the sidebar gets this window\'s tabs that are in no project, and any of th
   await service.syncNow();
   const research = (await saved(chrome)).order[0];
   const state = await send(chrome, { type: 'atlas.projects.state' }, sidebarIn(chrome, 'https://mail.google.com/'));
-  assert.deepEqual(state.loose.map(t => t.title), ['Gmail', 'nba - Google Search'], 'only this window, only tabs in no project, in tab order, and no blank new tab (Drew, 2026-11-28)');
+  // A new tab shows at once, as New Tab, marked blank so no site icon is drawn (Drew, 2026-11-29).
+  assert.deepEqual(state.loose.map(t => t.title), ['Gmail', 'nba - Google Search', 'New Tab'], 'only this window, only tabs in no project, in tab order, new tab included');
+  assert.deepEqual(state.loose.map(t => Boolean(t.blank)), [false, false, true]);
+  assert.equal(state.loose[2].favIconUrl, '');
   assert.equal(state.loose[0].active, true);
   assert.ok(!state.open[research].tabs.some(t => t.title === 'Gmail'));
 
@@ -467,7 +470,7 @@ test('the sidebar gets this window\'s tabs that are in no project, and any of th
   const out = await send(chrome, { type: 'atlas.projects.addTab', id: research, tabId: nba.id }, sidebarIn(chrome, 'https://mail.google.com/'));
   assert.equal(out.added, true);
   const after = await send(chrome, { type: 'atlas.projects.state' }, sidebarIn(chrome, 'https://mail.google.com/'));
-  assert.deepEqual(after.loose.map(t => t.title), ['Gmail']);
+  assert.deepEqual(after.loose.map(t => t.title), ['Gmail', 'New Tab']);
   assert.ok(after.open[research].tabs.some(t => t.title === 'nba - Google Search'));
   assert.equal([...chrome.model.tabs.values()].find(t => t.url === 'https://mail.google.com/').active, true, 'the tab you are on stays the one you see');
 });

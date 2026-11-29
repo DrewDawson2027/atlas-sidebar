@@ -218,3 +218,4 @@ body:has(#q:not(:placeholder-shown)) #recall { display: none; }
 .addtab { color: var(--text); }
 .addtab .ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addtab .sub { color: var(--muted); }
+.blankfav { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-linejoin: round; }

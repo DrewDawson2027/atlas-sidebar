@@ -504,8 +504,6 @@
     if (px === applied && (px === 0 || host?.isConnected)) return;
     applied = px;
     if (px === 0) {
-      if (hintNext && !s.shown) hint();
-      hintNext = false;
       peek(!s.shown && !document.fullscreenElement);
       if (host) host.style.setProperty('display', 'none', 'important');
       clipped = false;
@@ -573,28 +571,33 @@
     });
   }
 
-  // While Atlas is hidden, a small tab stays at the left edge of every site, so nobody has to remember
-  // the toolbar button or the shortcut to get it back (Drew, 2026-11-29: "people are not going to
-  // remember the command"). It is 12px wide and covers nothing; pointing at it widens it to say
-  // Show Atlas, and a click brings the sidebar back on every site.
+  // While Atlas is hidden, one small round button stays in the bottom-left corner of every site, so
+  // nobody has to remember the toolbar button or the shortcut to get it back (Drew, 2026-11-29:
+  // "people are not going to remember the command"). It sits where the strip's own Hide and Settings
+  // buttons were, in the column the strip's icons use, and shows the same panel icon the strip uses to
+  // unfold, the way ChatGPT, Notion and Gumloop bring a hidden sidebar back. A corner keeps it off a
+  // site's own menu and logo at the top left; Loom and Grammarly park their page buttons in a bottom
+  // corner the same way (Mobbin references, 2026-11-29). Pointing at it widens it to say Show Atlas,
+  // and a click brings the sidebar back on every site. No note pops up when Atlas hides.
   let peekEl = null;
   function peek(on) {
     if (!on) { peekEl?.remove(); return; }
     if (!peekEl) {
       peekEl = document.createElement('atlas-peek');
-      peekEl.style.cssText = 'all:initial !important;position:fixed !important;left:0 !important;top:50% !important;'
-        + 'transform:translateY(-50%) !important;z-index:2147483647 !important;display:block !important;';
+      peekEl.style.cssText = 'all:initial !important;position:fixed !important;left:10px !important;bottom:12px !important;'
+        + 'z-index:2147483647 !important;display:block !important;';
       const root = peekEl.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>
-        button { all: initial; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 64px; width: 12px; padding: 0 0 0 1px;
-          overflow: hidden; white-space: nowrap; cursor: pointer; border-radius: 0 9px 9px 0; color: #3c4043; background: #f1f3f4;
-          border: 1px solid #dadce0; border-left: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
-          font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; transition: width .14s ease, height .14s ease; }
-        button:hover, button:focus-visible { width: 104px; height: 36px; padding-left: 9px; }
-        button:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
-        svg { flex: none; width: 10px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-        @media (prefers-color-scheme: dark) { button { color: #e8eaed; background: #35363a; border-color: #5f6368; } }
-      </style><button type="button" title="Show Atlas" aria-label="Show Atlas"><svg viewBox="0 0 10 14" aria-hidden="true"><path d="M3 2l5 5-5 5"/></svg>Show Atlas</button>`;
+        button { all: initial; box-sizing: border-box; display: flex; align-items: center; gap: 7px; height: 32px; width: 32px; padding: 0 0 0 7px;
+          overflow: hidden; white-space: nowrap; cursor: pointer; border-radius: 16px; color: #5f6368; background: #fff;
+          border: 1px solid #dadce0; box-shadow: 0 1px 3px rgba(60, 64, 67, .2);
+          font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; transition: width .14s ease, color .14s ease; }
+        button:hover, button:focus-visible { width: 112px; color: #202124; }
+        button:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
+        svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        @media (prefers-color-scheme: dark) { button { color: #bdc1c6; background: #35363a; border-color: #5f6368; box-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
+          button:hover, button:focus-visible { color: #e8eaed; } }
+      </style><button type="button" title="Show Atlas" aria-label="Show Atlas"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/></svg>Show Atlas</button>`;
       root.querySelector('button').addEventListener('click', () => {
         chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true }).catch(() => {});
       });
@@ -602,26 +605,9 @@
     if (!peekEl.isConnected) document.documentElement.append(peekEl);
   }
 
-  // After the sidebar's own hide button, this tab says once how to bring Atlas back. It sits in its
-  // own closed shadow root at the bottom left and goes away by itself.
-  let hintNext = false;
-  function hint() {
-    const el = document.createElement('atlas-hint');
-    el.style.cssText = 'all:initial !important;position:fixed !important;left:16px !important;bottom:16px !important;z-index:2147483647 !important;';
-    const root = el.attachShadow({ mode: 'closed' });
-    root.innerHTML = `<style>
-      div { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; background: rgba(28, 28, 30, .94);
-        padding: 9px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); max-width: 340px; }
-      b { font-weight: 600; }</style>
-      <div role="status">Atlas is hidden. Click <b>Show Atlas</b> at the left edge to bring it back.</div>`;
-    document.documentElement.append(el);
-    setTimeout(() => el.remove(), 6000);
-  }
-
-  // Only the sidebar's own frame can keep the list wide or ask for the hint; a message from the page is ignored.
+  // Only the sidebar's own frame can keep the list wide; a message from the page is ignored.
   window.addEventListener('message', event => {
     if (!frame || event.source !== frame.contentWindow || !current) return;
-    if (event.data?.atlasHiding === true) { hintNext = true; return; }
     if (typeof event.data?.atlasKeepWide !== 'boolean' || event.data.atlasKeepWide === keepWide) return;
     keepWide = event.data.atlasKeepWide;
     applied = -1;

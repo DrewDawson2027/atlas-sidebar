@@ -71,11 +71,11 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       assert.ok(await until(async () => (await browser.pages()).length === before - 1), 'the tab closed');
       assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('nba - Site')), 'and left the list');
 
-      // A blank new tab is not listed, and the list has no New tab button of its own: tabs open with
-      // Chrome's +, and only notes are added in the sidebar (Drew, 2026-11-28).
+      // A new tab is listed at once as New Tab (Drew, 2026-11-29: it didn't show until something was
+      // searched), and the list has no New tab button of its own: tabs open with Chrome's +, and only
+      // notes are added in the sidebar (Drew, 2026-11-28).
       const blank = await browser.newPage();
-      await sleep(800);
-      assert.ok(!(await openTabs(mailFrame)).some(t => /^(New Tab|New tab|about:blank)$/.test(t)), 'the blank tab is left out');
+      assert.ok(await until(async () => (await openTabs(mailFrame)).includes('New Tab')), 'the new tab is listed as New Tab');
       assert.equal(await mailFrame.$('[data-act="newtab"]'), null, 'no New tab row');
       await blank.close();
 
