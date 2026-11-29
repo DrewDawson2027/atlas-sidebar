@@ -1,60 +1,64 @@
-// Atlas new tab. The sidebar comes from onpage/content.js, loaded by newtab.html, so opening a
-// new tab no longer hides it. Typing goes to Chrome's address bar, which Chrome focuses first on
-// every new tab, so this page has no search box of its own (Drew, 2026-11-26). It only lists the
-// Pages written in last, when there are any.
-const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
-const MAX_RECENT = 6;
-const recent = document.getElementById('recent');
-const list = document.getElementById('recent-list');
-const first = document.getElementById('first');
+// Atlas new tab. Drew, 2026-11-28 and 2026-11-29: a new tab should look like Chrome's own (not an
+// Atlas page), and the sidebar must not vanish when one opens. Chrome lets no add-on draw on its
+// own new tab, so this page copies its layout, a search box over the most visited sites, and
+// onpage/content.js (loaded by newtab.html) adds the sidebar. Nothing Atlas-specific is drawn here.
+const MAX_TILES = 10;
+const box = document.getElementById('box');
+const q = document.getElementById('q');
+const tiles = document.getElementById('tiles');
 
-function ago(ms) {
-  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} hr ago`;
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+// Something typed that is a web address opens it; anything else is a search with the browser's
+// own search engine, the same split Chrome's box makes.
+export function asAddress(text) {
+  const t = text.trim();
+  if (!t || /\s/.test(t)) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t;
+  if (/^localhost(:\d+)?(\/|$)/i.test(t) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(t)) return `https://${t}`;
+  return null;
 }
 
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-async function showRecent() {
-  let state;
-  try { state = await chrome.runtime.sendMessage({ type: 'atlas.projects.state' }); } catch { return; }
-  const projects = state?.model?.projects || {};
-  const rows = [];
-  for (const p of Object.values(projects)) {
-    for (const pageId of p.pageIds || []) {
-      const pg = state.pages?.[pageId];
-      if (pg) rows.push({ pg, p });
-    }
-  }
-  rows.sort((a, b) => (b.pg.updatedAt || 0) - (a.pg.updatedAt || 0));
-  list.replaceChildren(...rows.slice(0, MAX_RECENT).map(({ pg, p }) => {
-    const li = el('li');
-    const button = el('button');
-    button.type = 'button';
-    button.innerHTML = '<svg class="i doc" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/></svg>';
-    const where = el('span', 'p');
-    where.style.setProperty('--pc', `var(--c-${COLORS.includes(p.color) ? p.color : 'grey'})`);
-    where.append(el('span', 'dot'), el('span', '', p.title || 'Untitled project'));
-    button.append(el('span', 't', `${pg.emoji ? `${pg.emoji} ` : ''}${pg.title || 'Untitled'}`), where, el('span', 'w', pg.updatedAt ? ago(pg.updatedAt) : ''));
-    // Opens the Page in the note panel beside the sidebar, the same place it opens on a website.
-    button.addEventListener('click', () => { void chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true, note: pg.id }).catch(() => {}); });
-    li.append(button);
-    return li;
-  }));
-  recent.hidden = rows.length === 0;
-  // A first new tab is not a blank screen: one quiet line says what will show up here.
-  first.hidden = rows.length > 0;
-}
-
-showRecent();
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes['atlas.projects'] || Object.keys(changes).some(k => k.startsWith('atlas.page.')))) showRecent();
+box.addEventListener('submit', event => {
+  event.preventDefault();
+  const text = q.value.trim();
+  if (!text) return;
+  const address = asAddress(text);
+  if (address) location.href = address;
+  else chrome.search.query({ text, disposition: 'CURRENT_TAB' });
 });
+
+function favicon(url) {
+  const u = new URL(chrome.runtime.getURL('/_favicon/'));
+  u.searchParams.set('pageUrl', url);
+  u.searchParams.set('size', '32');
+  return u.href;
+}
+
+async function showTiles() {
+  let sites = [];
+  try { sites = await chrome.topSites.get(); } catch { sites = []; }
+  sites = sites.filter(s => /^https?:/.test(s.url)).slice(0, MAX_TILES);
+  tiles.replaceChildren(...sites.map(s => {
+    const a = document.createElement('a');
+    a.className = 'tile';
+    a.href = s.url;
+    a.title = s.title || s.url;
+    const bubble = document.createElement('span');
+    bubble.className = 'bubble';
+    const img = document.createElement('img');
+    img.src = favicon(s.url);
+    img.alt = '';
+    img.width = 24;
+    img.height = 24;
+    bubble.append(img);
+    const name = document.createElement('span');
+    name.className = 'name';
+    let host = s.url;
+    try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch {}
+    name.textContent = s.title || host;
+    a.append(bubble, name);
+    return a;
+  }));
+  tiles.hidden = sites.length === 0;
+}
+
+showTiles();

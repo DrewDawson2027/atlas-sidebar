@@ -32,10 +32,11 @@ test('every extension page opens with no error or missing file', { skip, timeout
   });
 });
 
-// Drew, 2026-11-26 and again 2026-11-29: the sidebar vanished on a new tab, where Chrome lets no add-on
-// draw on its own page, so the new tab is Atlas's page again. Chrome's own "Change back to Google?"
-// check comes with any new tab extension and no extension can turn it off.
-test('a new tab is the Atlas page, with the sidebar on it', { skip, timeout: 60_000 }, async () => {
+// Drew, 2026-11-28: a new tab should look like Chrome's own, not an Atlas page. Drew, 2026-11-26 and
+// 2026-11-29: the sidebar must not vanish on a new tab. Chrome lets no add-on draw on its own new tab,
+// so Atlas's new tab copies Chrome's layout (a search box over the most visited sites), lists nothing
+// of Atlas's own, and the sidebar sits beside it.
+test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeout: 60_000 }, async () => {
   await withExtension(async ({ browser, seed }) => {
     await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 300, note: null, noteWidth: 400 } }));
     const page = await browser.newPage();
@@ -48,7 +49,15 @@ test('a new tab is the Atlas page, with the sidebar on it', { skip, timeout: 60_
     const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
     assert.ok(frame, 'the sidebar is on the new tab');
     await frame.waitForSelector('[data-act="new"]');
-    assert.equal(await page.$('input'), null, 'and no search box of its own: Chrome puts typing in the address bar (Drew, 2026-11-26)');
+    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search or type a URL', 'a search box like Chrome\'s');
+    assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');
+    assert.equal(await page.$('#recent'), null, 'and no Atlas list of its own');
+    assert.ok((await page.content()).indexOf('Your recent Pages') === -1);
+    // An address opens it; anything else is a search with the browser's search engine.
+    await page.type('#q', 'example.com');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hostname === 'example.com', { timeout: 15_000 }).catch(() => {});
+    assert.match(page.url(), /^https:\/\/example\.com\//);
     assert.deepEqual(errors, []);
   });
 });

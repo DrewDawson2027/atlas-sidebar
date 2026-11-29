@@ -28,7 +28,9 @@
     "tabGroups",
     "alarms",
     "notifications",
-    "favicon"
+    "favicon",
+    "search",
+    "topSites"
   ],
   "content_scripts": [
     {
