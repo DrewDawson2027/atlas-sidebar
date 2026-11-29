@@ -616,10 +616,25 @@ export function createProjectsService({
 
   async function clickedToolbar(tab) {
     const url = tab?.url || tab?.pendingUrl || '';
-    if (!url || /^https?:/i.test(url) || /^chrome:\/\/newtab\/?$/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
+    if (!url || /^https?:/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
+    // Chrome keeps add-ons off its own pages, its new tab included (2026-11-29: the new tab is
+    // Chrome's again), so a new blank tab would show nothing either. The button opens your latest
+    // Page in its own tab instead, where the sidebar shows; with no Pages yet it starts one.
     await setSidebar({ shown: true });
-    await api.tabs.create({ ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {}), active: true });
+    const pageId = await latestPageId();
+    const target = pageId ? Pages.pageUrl(api.runtime, pageId) : (await Pages.createPage(api.runtime, local, 'blank')).url;
+    await api.tabs.create({ ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {}), url: target, active: true });
     return true;
+  }
+  async function latestPageId() {
+    const all = await local.get(null);
+    let best = null;
+    for (const [key, doc] of Object.entries(all || {})) {
+      if (!key.startsWith(Pages.KEY_PREFIX) || !doc || typeof doc !== 'object') continue;
+      const id = key.slice(Pages.KEY_PREFIX.length);
+      if (Pages.validId(id) && (!best || (doc.updatedAt || 0) > best.at)) best = { id, at: doc.updatedAt || 0 };
+    }
+    return best?.id || null;
   }
 
   function onRemoved(tabId, info) {
@@ -643,8 +658,8 @@ export function createProjectsService({
     api.tabGroups?.onRemoved?.addListener(scheduleSync);
     api.tabGroups?.onMoved?.addListener(scheduleSync);
     // The toolbar button always does something you can see. On a website or a new tab it shows or
-    // hides the sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store), so there
-    // it opens a new tab with the sidebar showing.
+    // hides the sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store, its new
+    // tab), so there it opens your latest Page in its own tab, with the sidebar showing.
     api.action?.onClicked?.addListener(tab => { void clickedToolbar(tab).catch(() => {}); });
     api.alarms?.onAlarm?.addListener(alarm => { if (alarm?.name === SEEN_ALARM) void markSeen().catch(() => {}); });
     if (api.alarms?.get) {
@@ -667,6 +682,15 @@ export function initProjectsBackground({ settle } = {}) {
   chrome.runtime.onStartup.addListener(() => { void service.startupRestore({ settle }).catch(() => {}); });
   chrome.runtime.onInstalled.addListener(details => {
     void service.syncNow().catch(() => {});
+    // Chrome loads an add-on given on the command line (--load-extension, as the Atlas Test
+    // browser does) fresh on every start: it reports an install each time and never sends
+    // onStartup. An install that finds projects already saved is such a start, so it gets
+    // the same Welcome back as onStartup (2026-11-29). A real first install has none.
+    if (details?.reason === 'install') {
+      void service.readModel()
+        .then(model => (Object.keys(model?.projects || {}).length ? service.startupRestore({ settle }) : null))
+        .catch(() => {});
+    }
     // The rail and note got narrower (2026-11-27). Someone still on the old defaults moves to the new
     // ones; a width they dragged to themselves is kept.
     if (details?.reason === 'update') void narrowOldDefaults().catch(() => {});

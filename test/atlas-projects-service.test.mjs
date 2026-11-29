@@ -220,19 +220,27 @@ test('the toolbar button flips shown', async () => {
 });
 
 // Drew, 2026-11-26: clicking the Atlas button on a Chrome page did nothing he could see.
-test('the toolbar button: a website flips shown, a Chrome page opens a new tab with the sidebar', async () => {
+// 2026-11-29: the new tab is Chrome's own page again, where add-ons can't draw, so a Chrome page
+// (the new tab included) opens your latest Page in its own tab, or starts one when there are none.
+test('the toolbar button: a website flips shown, a Chrome page opens your latest Page with the sidebar', async () => {
   const { chrome } = setup([{ focused: true, tabs: [{ url: 'https://a.com', active: true }, { url: 'chrome://settings/' }], groups: {} }]);
   const [site, settings] = [...chrome.model.tabs.values()];
   const shown = async () => (await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY]?.shown;
-  const tick = () => new Promise(r => setTimeout(r, 0));
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)); };
+  const newest = () => [...chrome.model.tabs.values()].at(-1);
   chrome.action.onClicked.listeners[0](site); await tick();
   assert.equal(await shown(), false, 'a website toggles it off');
-  const before = chrome.model.tabs.size;
-  chrome.action.onClicked.listeners[0](settings); await tick(); await tick();
+  let before = chrome.model.tabs.size;
+  chrome.action.onClicked.listeners[0](settings); await tick();
   assert.equal(await shown(), true, 'a Chrome page turns it on');
-  assert.equal(chrome.model.tabs.size, before + 1, 'and opens a new tab, where it shows');
-  chrome.action.onClicked.listeners[0]({ ...site, url: 'chrome://newtab/' }); await tick();
-  assert.equal(await shown(), false, 'the new tab toggles like a website');
+  assert.equal(chrome.model.tabs.size, before + 1, 'and opens a tab');
+  assert.match(newest().url, /\/pages\/page\.html\?id=page-/, 'with a new Page when there are none');
+  await chrome.storage.local.set({ 'atlas.page.old': { id: 'old', title: 'Old', blocks: [], updatedAt: 5 }, 'atlas.page.new': { id: 'new', title: 'New', blocks: [], updatedAt: 9e15 } });
+  before = chrome.model.tabs.size;
+  chrome.action.onClicked.listeners[0]({ ...site, url: 'chrome://new-tab-page/' }); await tick();
+  assert.equal(chrome.model.tabs.size, before + 1, 'the new tab is a Chrome page too');
+  assert.match(newest().url, /\/pages\/page\.html\?id=new$/, 'and opens the latest Page');
+  assert.equal(await shown(), true);
 });
 
 // Drew, 2026-11-26: three projects made together all came out pink.
