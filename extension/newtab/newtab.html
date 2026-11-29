@@ -7,16 +7,33 @@
   <link rel="stylesheet" href="newtab.css">
 </head>
 <body>
-  <!-- Laid out like Chrome's own new tab (a search box and your most visited sites), so a new
-       tab looks the way it always has, and the Atlas sidebar stays on it. -->
+  <!-- Chrome's own new tab, rebuilt (Drew, 2026-11-29: people want Chrome's new tab and the sidebar,
+       both). Gmail and Images up top, the Google logo, the search box and your shortcuts with Add
+       shortcut, sized and placed like Chrome 157's page. Nothing Atlas-specific is drawn here. -->
+  <header class="bar">
+    <a href="https://mail.google.com/mail/">Gmail</a>
+    <a href="https://www.google.com/imghp">Images</a>
+  </header>
   <main class="ntp">
+    <div class="logo" role="img" aria-label="Google">
+      <img class="logo-light" src="https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png" alt="" width="272" height="92">
+      <img class="logo-dark" src="https://www.google.com/images/branding/googlelogo/2x/googlelogo_light_color_272x92dp.png" alt="" width="272" height="92">
+    </div>
     <form class="box" id="box" role="search">
       <svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
-      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search or type a URL" aria-label="Search or type a URL">
+      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search Google or type a URL" aria-label="Search Google or type a URL" autofocus>
     </form>
-    <nav class="tiles" id="tiles" aria-label="Most visited sites" hidden></nav>
+    <nav class="tiles" id="tiles" aria-label="Shortcuts"></nav>
   </main>
-  <!-- The same sidebar and note panel Atlas adds to every website, so a new tab keeps them. -->
+  <dialog id="add" aria-labelledby="add-title">
+    <form method="dialog" id="add-form">
+      <h2 id="add-title">Add shortcut</h2>
+      <label>Name<input id="add-name" type="text" autocomplete="off"></label>
+      <label>URL<input id="add-url" type="text" autocomplete="off" required></label>
+      <div class="btns"><button type="button" id="add-cancel">Cancel</button><button type="submit" id="add-done" value="ok">Done</button></div>
+    </form>
+  </dialog>
+  <!-- The same sidebar Atlas adds to every website, so a new tab keeps it. -->
   <script src="../onpage/content.js"></script>
   <script type="module" src="newtab.js"></script>
 </body>

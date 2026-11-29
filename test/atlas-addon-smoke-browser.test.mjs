@@ -38,7 +38,10 @@ test('every extension page opens with no error or missing file', { skip, timeout
 // of Atlas's own, and the sidebar sits beside it.
 test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeout: 60_000 }, async () => {
   await withExtension(async ({ browser, seed }) => {
-    await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 300, note: null, noteWidth: 400 } }));
+    await seed.evaluate(async () => {
+      const Model = await import('/pages/pages-model.js');
+      await chrome.storage.local.set({ 'atlas.page.p1': Model.blankPage({ id: 'p1', title: 'Open note' }), 'atlas.sidebar': { shown: true, folded: false, width: 300, note: 'p1', noteWidth: 400 } });
+    });
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -48,9 +51,20 @@ test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeo
     assert.equal(await page.title(), 'New Tab');
     const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
     assert.ok(frame, 'the sidebar is on the new tab');
+    assert.ok(!page.frames().some(f => /pages\/page\.html/.test(f.url())), 'but not the open note, which waits for the next site');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).marginLeft), '300px');
     await frame.waitForSelector('[data-act="new"]');
-    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search or type a URL', 'a search box like Chrome\'s');
+    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search Google or type a URL', 'a search box like Chrome\'s');
+    assert.ok(await page.$('.logo'), 'the Google logo, as on Chrome\'s own');
     assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');
+    // Add shortcut works like Chrome's: the new shortcut shows, and its x removes it.
+    await page.click('#add-tile');
+    await page.type('#add-name', 'Example');
+    await page.type('#add-url', 'example.org');
+    await page.click('#add-done');
+    await page.waitForFunction(() => [...document.querySelectorAll('.tile .name')].some(n => n.textContent === 'Example'));
+    await page.$eval('.tile[href="https://example.org"] .remove', b => b.click());
+    await page.waitForFunction(() => ![...document.querySelectorAll('.tile .name')].some(n => n.textContent === 'Example'));
     assert.equal(await page.$('#recent'), null, 'and no Atlas list of its own');
     assert.ok((await page.content()).indexOf('Your recent Pages') === -1);
     // An address opens it; anything else is a search with the browser's search engine.

@@ -57,6 +57,9 @@
   const OWN = location.protocol === 'chrome-extension:';
   // A Page open in its own tab never opens again in the note panel beside itself.
   const SELF = OWN && /\/pages\/page\.html$/.test(location.pathname) ? new URLSearchParams(location.search).get('id') : null;
+  // The new tab is for going somewhere: it shows the sidebar but never the open note, which comes back
+  // beside the next site you open (Drew, 2026-11-29: an empty note beside a new tab looked wrong).
+  const NEWTAB = OWN && /\/newtab\/newtab\.html$/.test(location.pathname);
 
   let host = null;
   let frame = null;
@@ -81,7 +84,7 @@
   function normalize(value) {
     const width = Number.isFinite(value?.width) ? Math.round(Math.max(MIN, Math.min(MAX, value.width))) : DEFAULT;
     const noteWidth = Number.isFinite(value?.noteWidth) ? Math.round(Math.max(NOTE_MIN, Math.min(NOTE_MAX, value.noteWidth))) : NOTE_DEFAULT;
-    const note = typeof value?.note === 'string' && value.note && value.note !== SELF ? value.note : null;
+    const note = typeof value?.note === 'string' && value.note && value.note !== SELF && !NEWTAB ? value.note : null;
     // The list starts as its strip and opens on a click, never on hover (Drew, 2026-11-28); someone
     // who opens it has folded: false saved.
     return { shown: value?.shown !== false, folded: value?.folded !== false, width, note, noteWidth, bare: value?.bare === true };

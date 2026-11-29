@@ -44,11 +44,13 @@ test('a Page in its own tab keeps the sidebar, and a note beside an Atlas page n
     assert.ok(await until(() => noteFrame(own)), 'another Page opens beside it');
     assert.equal(await until(async () => (await marginOf(own)) === '700px' && '700px'), '700px', 'the note pushes the Page over, it does not float');
 
-    // The new tab the same way.
+    // The new tab keeps the sidebar but not the open note (Drew, 2026-11-29: an empty note beside a
+    // new tab looked wrong); the note comes back beside the next site.
     const tab = await browser.newPage();
     await tab.setViewport({ width: 1280, height: 900 });
     await tab.goto(base.replace('/pages/page.html', '/newtab/newtab.html'));
     assert.ok(await until(() => sidebarFrame(tab)), 'the sidebar is on the new tab');
-    assert.equal(await until(async () => (await marginOf(tab)) === '700px' && '700px'), '700px', 'the note on the new tab sits beside its list');
+    assert.equal(await until(async () => (await marginOf(tab)) === '300px' && '300px'), '300px', 'only the list takes room on the new tab');
+    assert.ok(!noteFrame(tab), 'no note beside the new tab');
   });
 });
