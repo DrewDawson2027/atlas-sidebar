@@ -116,6 +116,14 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       await page.screenshot({ type: 'png' });
       await sideFrame(page).click('#hide');
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'the list\'s hide button turns it off too');
+
+      // The strip's New tab button opens Chrome's own new tab, the same as Chrome's + (Drew, 2026-11-29).
+      await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true, folded: true }));
+      await until(async () => (await marginOf(page)) === '52px');
+      await until(() => sideFrame(page).$('.strip [data-act="newtab"]'));
+      const newTab = browser.waitForTarget(t => t.type() === 'page' && /newtab|new-tab-page/.test(t.url()), { timeout: 10_000 });
+      await sideFrame(page).$eval('.strip [data-act="newtab"]', el => el.click());
+      assert.ok(await newTab, 'the strip\'s New tab button opens a Chrome new tab');
     });
   } finally { server.close(); }
 });

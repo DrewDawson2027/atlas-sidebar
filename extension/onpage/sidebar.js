@@ -30,6 +30,7 @@ const ICON = {
   chevr: '<path d="M10 7l5 5-5 5"/>',
   reopen: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  newtab: '<rect x="4" y="6" width="16" height="13" rx="2"/><path d="M12 9.5v6M9 12.5h6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -331,7 +332,8 @@ let drawnList = '';
 
 // Every tab open in this window that is in no project, below the projects, the way Arc and Edge
 // list the day's tabs under the pinned ones (BLD-85). A row switches to its tab, its x closes it,
-// and dragging it onto a project puts it there.
+// and dragging it onto a project puts it there. New tab at the end opens Chrome's own new tab at the end
+// of the tab strip, the same as Chrome's + button (Drew, 2026-11-29), so the section always shows.
 function openTabs() {
   const tabs = state?.loose || [];
   const here = state?.here?.tabId;
@@ -340,11 +342,11 @@ function openTabs() {
       <span class="ttl">${esc(tabTitle(t))}</span>
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
-  if (!tabs.length) return '';
   const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
   return `<section class="tabsec" aria-label="Open tabs">
-    <div class="label">Open tabs<span class="n">${tabs.length}</span></div>
+    <div class="label">Open tabs${tabs.length ? `<span class="n">${tabs.length}</span>` : ''}</div>
     ${rows}${more}
+    <button class="addrow" type="button" data-act="newtab">${svg('plus')}New tab</button>
   </section>`;
 }
 
@@ -402,7 +404,8 @@ function renderStrip() {
         data-act="openproj" data-id="${p.id}" title="${esc(nameOf(p))}" aria-label="${esc(nameOf(p))}"><span class="dot"></span></button>${open ? icons(open.tabs, 'tab') : ''}`;
     }).join('')}
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
-    ${loose.length ? `<hr>${icons(loose, 'ltab')}` : ''}
+    <hr>${icons(loose, 'ltab')}
+    <button class="iconbtn" type="button" data-act="newtab" title="New tab" aria-label="New tab">${svg('newtab')}</button>
     ${stripRecall()}
     <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>
     <button class="iconbtn gear" type="button" data-act="settings" title="${SETTINGS_TIP}" aria-label="${SETTINGS_TIP}">${svg('gear')}</button>`;
@@ -687,6 +690,8 @@ async function act(el, event) {
     case 'closetab': event.stopPropagation(); await send('atlas.projects.closeTab', { tabId: Number(el.dataset.tab) }); return;
     case 'openproj': await send('atlas.projects.open', { id }); return;
     case 'ltab': await chrome.tabs.update(Number(el.dataset.tab), { active: true }); return;
+    // Chrome's own new tab, at the end of this window's tab strip, as Chrome's + button opens it.
+    case 'newtab': { const win = (await chrome.tabs.getCurrent().catch(() => null))?.windowId; await chrome.tabs.create(Number.isInteger(win) ? { windowId: win } : {}); return; }
     case 'lclose': event.stopPropagation(); await chrome.tabs.remove(Number(el.dataset.tab)); return;
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;

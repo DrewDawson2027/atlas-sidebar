@@ -2,7 +2,7 @@
 // sidebar showed only "New project · 1 tab", so the tabs a person has open were nowhere in it
 // (BLD-85). In a real Chromium with the extension: the sidebar lists this window's tabs that are
 // in no project under "Open tabs", a click switches to one, its x closes it, a blank new tab is
-// left out, search finds them, and a tab that joins a project leaves the list. Skipped when puppeteer-core or
+// listed as New Tab, New tab opens Chrome's own new tab, search finds them, and a tab that joins a project leaves the list. Skipped when puppeteer-core or
 // the browser is not installed.
 import http from 'node:http';
 import test from 'node:test';
@@ -72,12 +72,27 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('nba - Site')), 'and left the list');
 
       // A new tab is listed at once as New Tab (Drew, 2026-11-29: it didn't show until something was
-      // searched), and the list has no New tab button of its own: tabs open with Chrome's +, and only
-      // notes are added in the sidebar (Drew, 2026-11-28).
+      // searched).
       const blank = await browser.newPage();
       assert.ok(await until(async () => (await openTabs(mailFrame)).includes('New Tab')), 'the new tab is listed as New Tab');
-      assert.equal(await mailFrame.$('[data-act="newtab"]'), null, 'no New tab row');
       await blank.close();
+      await until(async () => !(await openTabs(mailFrame)).includes('New Tab'));
+
+      // Drew, 2026-11-29: people can also open a new tab from the sidebar, without changing how Chrome
+      // works. New tab at the end of Open tabs opens Chrome's own new tab, last in this window, in no
+      // group, the same as Chrome's + button.
+      const made = browser.waitForTarget(t => t.type() === 'page' && /newtab|new-tab-page/.test(t.url()), { timeout: 10_000 });
+      await mailFrame.$eval('.tabsec [data-act="newtab"]', el => el.click());
+      await made;
+      const opened = await until(() => mailFrame.evaluate(async () => {
+        const me = await chrome.tabs.getCurrent();
+        const all = await chrome.tabs.query({ windowId: me.windowId });
+        const t = all.find(x => /^chrome:\/\/(newtab|new-tab-page)/.test(x.url || x.pendingUrl || ''));
+        return t ? { last: t.index === Math.max(...all.map(x => x.index)), active: t.active, group: t.groupId, id: t.id } : null;
+      }));
+      assert.deepEqual([opened.last, opened.active, opened.group], [true, true, -1], 'a Chrome new tab, last in the window, in front, in no group');
+      assert.ok(await until(async () => (await openTabs(mailFrame)).includes('New Tab')), 'and it is listed as New Tab');
+      await mailFrame.evaluate(id => chrome.tabs.remove(id), opened.id);
 
       // A tab that joins a project leaves the open tabs.
       await mailFrame.$$eval('[data-act="addtab"]', els => els[0]?.click());
