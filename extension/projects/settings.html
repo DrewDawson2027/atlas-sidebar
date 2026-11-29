@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atlas settings</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="projects-pages.css">
+</head>
+<!-- Settings > General (Drew, 2026-11-29: a gear at the bottom of the sidebar that opens settings). Everything a
+     person can change about the sidebar and their notes, in one place, saved as soon as it changes. Welcome back
+     and Import from Arc are their own pages in the same nav. -->
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r on" aria-current="page" href="../projects/settings.html">General</a>
+    <a class="r" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r" href="../sessions/import.html">Import from Arc</a>
+  </nav>
+  <main class="sbody" aria-labelledby="title">
+    <h1 id="title">Settings</h1>
+    <p class="lede">How Atlas looks beside your sites and what it does with your notes. Changes save as you make them.</p>
+
+    <section aria-labelledby="side-title">
+      <h2 id="side-title">Sidebar</h2>
+      <div class="card">
+        <div class="set">
+          <div class="l"><b id="shown-label">Show Atlas on websites</b><span>When this is off, a small Show Atlas tab stays at the left edge of every site to bring it back.</span></div>
+          <button class="sw" id="shown" type="button" role="switch" aria-checked="true" aria-labelledby="shown-label"><span class="tog"></span></button>
+        </div>
+        <div class="set">
+          <div class="l"><b><label for="width">Sidebar width</label></b><span>How wide the project list is when it is open.</span></div>
+          <div class="range"><input type="range" id="width" min="200" max="480" step="10"><output for="width" id="width-out"></output></div>
+        </div>
+        <div class="set">
+          <div class="l"><b><label for="note-width">Note width</label></b><span>How wide a note is beside a site. A small window narrows it so the site keeps its room.</span></div>
+          <div class="range"><input type="range" id="note-width" min="260" max="720" step="10"><output for="note-width" id="note-out"></output></div>
+        </div>
+        <div class="set">
+          <div class="l"><b>Keyboard shortcut</b><span id="key-desc">Shows or hides Atlas.</span></div>
+          <button class="btn" id="key-change" type="button">Change</button>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="notes-title">
+      <h2 id="notes-title">Your notes</h2>
+      <div class="card">
+        <div class="set">
+          <div class="l"><b id="recall-label">Bring up notes on sites they mention</b><span>When you visit a site one of your Pages links to, the sidebar shows the line you wrote about it.</span></div>
+          <button class="sw" id="recall" type="button" role="switch" aria-checked="true" aria-labelledby="recall-label"><span class="tog"></span></button>
+        </div>
+        <div class="set">
+          <div class="l"><b id="remind-label">Offer reminders on lines with a date</b><span>A line like “call the hotel before Friday” offers Remind me. Reminders you already set stay.</span></div>
+          <button class="sw" id="remind" type="button" role="switch" aria-checked="true" aria-labelledby="remind-label"><span class="tog"></span></button>
+        </div>
+        <div class="set">
+          <div class="l"><b>Save Pages to this computer</b><span id="folder-desc">Off. Your Pages are saved in Atlas.</span></div>
+          <div class="btns"><button class="btn" id="folder-stop" type="button" hidden>Stop saving</button><button class="btn" id="folder-pick" type="button">Choose folder</button></div>
+        </div>
+      </div>
+    </section>
+    <p class="saved" id="saved" role="status" aria-live="polite"></p>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="settings.js"></script>
+</body>
+</html>

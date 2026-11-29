@@ -84,10 +84,23 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       await sleep(800);
       assert.equal(await marginOf(other), '0px', 'and on a newly opened site too');
       assert.equal(await other.evaluate(() => Boolean(document.querySelector('atlas-hint'))), false, 'only the tab that hid it shows the hint');
+      // Drew, 2026-11-29: hidden must not mean gone, since people won't remember the shortcut. Every
+      // site keeps a 12px Show Atlas tab at its left edge, and the hint points to it.
+      assert.equal(await other.evaluate(() => document.elementFromPoint(5, innerHeight / 2)?.localName), 'atlas-peek', 'a newly opened site has the Show Atlas tab too');
       await other.close();
       await page.bringToFront(); // input goes to the tab in front
+      assert.equal(await page.evaluate(() => document.elementFromPoint(5, 450)?.localName), 'atlas-peek', 'the Show Atlas tab sits at the left edge');
+      assert.equal(await page.evaluate(() => document.elementFromPoint(20, 450)?.localName === 'atlas-peek'), false, 'and is only 12px wide');
+      assert.match(await page.evaluate(() => document.querySelector('atlas-hint') ? 'hint' : ''), /hint/);
 
-      // The toolbar button and Alt+Shift+S both run this toggle: Atlas comes back as its strip.
+      // Clicking it brings Atlas back as its strip, and the tab goes away.
+      await page.mouse.click(5, 450);
+      assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'Show Atlas brings back the strip');
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('atlas-peek')?.isConnected)), false, 'and the tab is gone');
+
+      // The toolbar button and Alt+Shift+S both run the same toggle.
+      await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: false }));
+      assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px');
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true }));
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'brought back, it is the strip again');
 

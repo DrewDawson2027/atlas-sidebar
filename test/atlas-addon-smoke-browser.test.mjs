@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { extension, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
-const PAGES = ['newtab/newtab.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
+const PAGES = ['newtab/newtab.html', 'projects/settings.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
 
 test('every extension page opens with no error or missing file', { skip, timeout: 120_000 }, async () => {
   await withExtension(async ({ browser, base }) => {
@@ -49,6 +49,15 @@ test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeo
     await sleep(800);
     assert.match(page.url(), /newtab\/newtab\.html|chrome:\/\/newtab/);
     assert.equal(await page.title(), 'New Tab');
+    // Its tab icon is see-through, not Atlas's A (Drew, 2026-11-29).
+    const icon = await page.$eval('link[rel="icon"]', l => l.href);
+    assert.match(icon, /\/newtab\/blank-32\.png$/);
+    assert.equal(await page.evaluate(async href => {
+      const bmp = await createImageBitmap(await (await fetch(href)).blob());
+      const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+      c.drawImage(bmp, 0, 0);
+      return c.getImageData(0, 0, bmp.width, bmp.height).data.filter((v, i) => i % 4 === 3 && v !== 0).length;
+    }, icon), 0, 'every pixel of the tab icon is clear');
     const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
     assert.ok(frame, 'the sidebar is on the new tab');
     assert.ok(!page.frames().some(f => /pages\/page\.html/.test(f.url())), 'but not the open note, which waits for the next site');

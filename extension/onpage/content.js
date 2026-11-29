@@ -469,6 +469,7 @@
     for (const r of records) {
       if (r.type === 'childList') {
         if (r.target === document.documentElement && host && !host.isConnected && applied > 0) { applied = -1; apply(current); }
+        if (r.target === document.documentElement && peekEl && !peekEl.isConnected && applied === 0 && current && !current.shown && !document.fullscreenElement) peek(true);
         for (const n of r.addedNodes) if (n.nodeType === 1 && n !== host) pending.add(n);
         if (r.removedNodes.length) removed = true;
       } else if (r.target !== document.documentElement && r.target !== host) changed.add(r.target);
@@ -505,6 +506,7 @@
     if (px === 0) {
       if (hintNext && !s.shown) hint();
       hintNext = false;
+      peek(!s.shown && !document.fullscreenElement);
       if (host) host.style.setProperty('display', 'none', 'important');
       clipped = false;
       lastWide = -1;
@@ -516,6 +518,7 @@
       for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
       return;
     }
+    peek(false);
     attach();
     host.style.setProperty('display', 'block', 'important');
     layout(s);
@@ -570,6 +573,35 @@
     });
   }
 
+  // While Atlas is hidden, a small tab stays at the left edge of every site, so nobody has to remember
+  // the toolbar button or the shortcut to get it back (Drew, 2026-11-29: "people are not going to
+  // remember the command"). It is 12px wide and covers nothing; pointing at it widens it to say
+  // Show Atlas, and a click brings the sidebar back on every site.
+  let peekEl = null;
+  function peek(on) {
+    if (!on) { peekEl?.remove(); return; }
+    if (!peekEl) {
+      peekEl = document.createElement('atlas-peek');
+      peekEl.style.cssText = 'all:initial !important;position:fixed !important;left:0 !important;top:50% !important;'
+        + 'transform:translateY(-50%) !important;z-index:2147483647 !important;display:block !important;';
+      const root = peekEl.attachShadow({ mode: 'closed' });
+      root.innerHTML = `<style>
+        button { all: initial; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 64px; width: 12px; padding: 0 0 0 1px;
+          overflow: hidden; white-space: nowrap; cursor: pointer; border-radius: 0 9px 9px 0; color: #3c4043; background: #f1f3f4;
+          border: 1px solid #dadce0; border-left: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+          font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; transition: width .14s ease, height .14s ease; }
+        button:hover, button:focus-visible { width: 104px; height: 36px; padding-left: 9px; }
+        button:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+        svg { flex: none; width: 10px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        @media (prefers-color-scheme: dark) { button { color: #e8eaed; background: #35363a; border-color: #5f6368; } }
+      </style><button type="button" title="Show Atlas" aria-label="Show Atlas"><svg viewBox="0 0 10 14" aria-hidden="true"><path d="M3 2l5 5-5 5"/></svg>Show Atlas</button>`;
+      root.querySelector('button').addEventListener('click', () => {
+        chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true }).catch(() => {});
+      });
+    }
+    if (!peekEl.isConnected) document.documentElement.append(peekEl);
+  }
+
   // After the sidebar's own hide button, this tab says once how to bring Atlas back. It sits in its
   // own closed shadow root at the bottom left and goes away by itself.
   let hintNext = false;
@@ -581,7 +613,7 @@
       div { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; background: rgba(28, 28, 30, .94);
         padding: 9px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); max-width: 340px; }
       b { font-weight: 600; }</style>
-      <div role="status">Atlas is hidden. Click the Atlas button in the toolbar or press <b>Alt+Shift+S</b> to bring it back.</div>`;
+      <div role="status">Atlas is hidden. Click <b>Show Atlas</b> at the left edge to bring it back.</div>`;
     document.documentElement.append(el);
     setTimeout(() => el.remove(), 6000);
   }

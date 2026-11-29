@@ -369,12 +369,25 @@ function withReminder(wrap, id) {
 
 const lineText = id => document.querySelector(`[data-rich="${CSS.escape(id)}"]`)?.textContent || '';
 
+// Settings can turn off the offer on lines with a date (atlas.prefs.remind: false); reminders
+// already set still show, so they can be cancelled.
+let offerReminders = true;
+chrome.storage.local.get('atlas.prefs').then(r => {
+  offerReminders = r?.['atlas.prefs']?.remind !== false;
+  if (!offerReminders) document.querySelectorAll('[data-remind]').forEach(slot => paintReminder(slot.dataset.remind, slot));
+}).catch(() => {});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes['atlas.prefs']) return;
+  offerReminders = changes['atlas.prefs'].newValue?.remind !== false;
+  document.querySelectorAll('[data-remind]').forEach(slot => paintReminder(slot.dataset.remind, slot));
+});
+
 function paintReminder(id, slot = document.querySelector(`[data-remind="${CSS.escape(id)}"]`)) {
   if (!slot) return;
   const set = state.reminders[id];
   // The slot's own line, which may not be in the document yet during a redraw.
   const text = slot.parentElement?.querySelector('[data-rich]')?.textContent ?? lineText(id);
-  const found = set ? null : Reminders.findDates(text)[0];
+  const found = set || !offerReminders ? null : Reminders.findDates(text)[0];
   if (!set && !found) { slot.replaceChildren(); slot.classList.remove('on', 'offer'); return; }
   const button = el('button', '', set ? `Reminder ${Reminders.label(set.at)}` : `Remind me ${Reminders.label(found.at)}?`);
   button.type = 'button';

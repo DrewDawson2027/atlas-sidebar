@@ -38,6 +38,7 @@ const ICON = {
   mark: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
   unfold: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   hide: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c5.5 0 9 5.5 9 7 0 .7-.8 2.2-2.2 3.6M6.4 6.5C4.3 7.9 3 10.4 3 12c0 1.5 3.5 7 9 7 1.8 0 3.4-.6 4.7-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
 };
 
@@ -54,7 +55,11 @@ let pageHits = { q: '', hits: {} }; // words found inside Pages for the current 
 
 // ---- small helpers ---------------------------------------------------------------------
 
-const HIDE_TIP = 'Hide Atlas on every site. The Atlas toolbar button or Alt+Shift+S brings it back.';
+const HIDE_TIP = 'Hide Atlas on every site. Show Atlas, a small tab at the left edge, brings it back.';
+// Settings (Drew, 2026-11-29): a gear at the bottom of the strip, and beside Hide in the open list.
+const SETTINGS_TIP = 'Atlas settings';
+// atlas.prefs, written by the Settings page: recall: false turns off "Your note in ..." on sites.
+const PREFS_KEY = 'atlas.prefs';
 function svg(name, cls = 'i') {
   return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 }
@@ -156,7 +161,7 @@ const narrow = () => sidebar.folded || tucked;
 strip.addEventListener('click', event => {
   if (event.target === strip || event.target.localName === 'hr') void act(strip.querySelector('[data-act="unfold"]'), event).catch(() => {});
 });
-// Hiding takes Atlas off every site until the toolbar button or the shortcut brings it back; the
+// Hiding takes Atlas off every site until Show Atlas (a tab at the left edge), the toolbar button or the shortcut brings it back; the
 // site's tab shows a short note saying how (content.js).
 function hideSidebar() {
   window.parent.postMessage({ atlasHiding: true }, '*');
@@ -185,6 +190,7 @@ function render() {
 // note comes back when it is useful instead of waiting to be found (pages-reminders.js).
 async function readRecall() {
   try {
+    if ((await chrome.storage.local.get(PREFS_KEY))?.[PREFS_KEY]?.recall === false) return null;
     const answer = await chrome.runtime.sendMessage({ type: 'atlas.pages.recall' });
     return answer?.ok && answer.notes?.length ? answer : null;
   } catch { return null; }
@@ -396,7 +402,8 @@ function renderStrip() {
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
     ${loose.length ? `<hr>${icons(loose, 'ltab')}` : ''}
     ${stripRecall()}
-    <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>`;
+    <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>
+    <button class="iconbtn gear" type="button" data-act="settings" title="${SETTINGS_TIP}" aria-label="${SETTINGS_TIP}">${svg('gear')}</button>`;
   // Same as the list: an unchanged strip is not redrawn, so a click never lands mid-redraw.
   if (html === drawnStrip) return;
   strip.innerHTML = html;
@@ -692,6 +699,7 @@ async function act(el, event) {
     case 'unfold': window.parent.postMessage({ atlasKeepWide: true }, '*'); if (sidebar.folded) await send('atlas.sidebar.set', { folded: false }); return;
     case 'searchfold': await act(strip.querySelector('[data-act="unfold"]'), event); setTimeout(() => q.focus(), 120); return;
     case 'hide': hideSidebar(); return;
+    case 'settings': await chrome.tabs.create({ url: chrome.runtime.getURL('projects/settings.html') }); return;
     // The folded strip is too narrow to type in, so "+" adds a project at once and stays folded;
     // it can be renamed from its menu once the sidebar is open.
     case 'newfold': await send('atlas.projects.create', { title: freshName(), open: false, withTab: Boolean(hereSite()) && !hereId() }); soon(0); return;
@@ -723,6 +731,9 @@ $('#fold').addEventListener('click', () => {
   void send('atlas.sidebar.set', { folded: true }).catch(() => {});
 });
 $('#hide').addEventListener('click', hideSidebar);
+$('#hide').title = HIDE_TIP;
+$('#hide').setAttribute('aria-label', HIDE_TIP);
+$('#settings').addEventListener('click', () => void chrome.tabs.create({ url: chrome.runtime.getURL('projects/settings.html') }));
 
 // ---- drag to reorder -------------------------------------------------------------------
 
@@ -862,7 +873,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (foldChanged) render();
     if (noteChanged) { renderRecall(); renderStrip(); }
   }
-  if (changes[STORAGE_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
+  if (changes[STORAGE_KEY] || changes[PREFS_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
 });
 for (const ev of [chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onMoved,
   chrome.tabs.onAttached, chrome.tabs.onDetached, chrome.tabGroups?.onUpdated, chrome.tabGroups?.onRemoved, chrome.tabGroups?.onCreated]) {

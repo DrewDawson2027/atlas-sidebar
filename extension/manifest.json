@@ -18,6 +18,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "options_page": "projects/settings.html",
   "chrome_url_overrides": {
     "newtab": "newtab/newtab.html"
   },
