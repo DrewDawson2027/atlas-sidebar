@@ -43,6 +43,7 @@ The browser tests load the extension into Chrome for Testing with a throwaway pr
 | `extension/sessions` | Import from Arc |
 | `extension/native-rail` | The index of Pages (the name is left over from an older version) |
 | `test` | Unit tests and browser tests |
+| `store` | Chrome Web Store listing text, screenshots and promo tile |
 
 ## Contributing
 
