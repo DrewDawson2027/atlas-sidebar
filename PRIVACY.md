@@ -20,7 +20,7 @@ None of this is sent anywhere.
 
 ## Network
 
-The extension's own pages are not allowed to make network requests. When you type in the new tab search box, Chrome sends the search to your default search engine, the same as its own address bar. The Gmail and Images links on the new tab open Google's sites only when you click them.
+The extension's own pages are not allowed to make network requests. When you type in the new tab search box, Chrome sends the search to your default search engine, the same as its own address bar. The new tab shows Google's logo the way Chrome's own new tab does, so Chrome loads that image from google.com when a new tab opens. The Gmail and Images links on the new tab open Google's sites only when you click them.
 
 ## Notifications and alarms
 

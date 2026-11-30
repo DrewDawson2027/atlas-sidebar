@@ -11,17 +11,21 @@
 </head>
 <body>
   <!-- Chrome's own new tab, rebuilt (Drew, 2026-11-29: people want Chrome's new tab and the sidebar,
-       both). Gmail and Images up top, the search box and your shortcuts with Add shortcut, sized and
-       placed like Chrome 157's page. Google's logo is left out (2026-11-29): it is Google's trademark,
-       and the Web Store does not allow an add-on to pass itself off as Chrome's own page. -->
+       both). Gmail and Images up top, the Google logo, the search box and your shortcuts with Add
+       shortcut, sized and placed like Chrome 157's page. Nothing Atlas-specific is drawn here. Drew, 2026-11-29: the
+       version without Google's logo was "not the correct layout"; the logo stays. -->
   <header class="bar">
     <a href="https://mail.google.com/mail/">Gmail</a>
     <a href="https://www.google.com/imghp">Images</a>
   </header>
   <main class="ntp">
+    <div class="logo" role="img" aria-label="Google">
+      <img class="logo-light" src="https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png" alt="" width="272" height="92">
+      <img class="logo-dark" src="https://www.google.com/images/branding/googlelogo/2x/googlelogo_light_color_272x92dp.png" alt="" width="272" height="92">
+    </div>
     <form class="box" id="box" role="search">
       <svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
-      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search or type a URL" aria-label="Search or type a URL" autofocus>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search Google or type a URL" aria-label="Search Google or type a URL" autofocus>
     </form>
     <nav class="tiles" id="tiles" aria-label="Shortcuts"></nav>
   </main>

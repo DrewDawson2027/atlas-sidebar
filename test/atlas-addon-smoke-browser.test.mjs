@@ -66,9 +66,8 @@ test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeo
     // The new tab is in Open tabs at once, as New Tab with a plain page icon (Drew, 2026-11-29: it
     // didn't show until something was searched).
     await frame.waitForFunction(() => [...document.querySelectorAll('.trow.loose')].some(r => /New Tab/.test(r.textContent) && r.querySelector('svg.blankfav')), { timeout: 8000 });
-    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search or type a URL', 'a search box like Chrome\'s');
-    // Google's logo is Google's trademark, and the Web Store bars pages that pass as Chrome's own.
-    assert.equal(await page.$('.logo, img[src*="googlelogo"]'), null, 'no Google logo');
+    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search Google or type a URL', 'a search box like Chrome\'s');
+    assert.ok(await page.$('.logo'), 'the Google logo, as on Chrome\'s own');
     assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');
     // Add shortcut works like Chrome's: the new shortcut shows, and its x removes it.
     await page.click('#add-tile');

@@ -1,5 +1,5 @@
 // Atlas new tab. Drew, 2026-11-29: people want Chrome's own new tab and the sidebar, both. Chrome
-// lets no add-on draw on its own new tab, so this page rebuilds it, without Google's logo: the search
+// lets no add-on draw on its own new tab, so this page rebuilds it: the Google logo, the search
 // box, and shortcuts that work like Chrome's (your most visited sites, Add shortcut, and an x to
 // remove one). onpage/content.js, loaded by newtab.html, adds the sidebar.
 const MAX_TILES = 10;

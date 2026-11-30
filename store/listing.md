@@ -30,7 +30,7 @@ Pages are notes that open beside the website instead of in a new tab. Write with
 
 Atlas helps you come back to what you wrote. Write "call the hotel before Friday" and it offers a reminder. Visit a site you wrote about and the sidebar shows the line you wrote. Search finds the words inside your Pages, not just their titles.
 
-Your open tabs are listed under your projects, and New tab opens Chrome's own new tab. New tabs keep the sidebar too, with a search box and your shortcuts.
+Your open tabs are listed under your projects, and New tab opens Chrome's own new tab. New tabs keep the sidebar too, laid out like Chrome's own new tab with a search box and your shortcuts.
 
 The sidebar folds to a thin strip and moves the site over instead of covering it. Hide turns it off everywhere, and a small Show Atlas button in the corner brings it back.
 
@@ -68,7 +68,7 @@ Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.
 | search | The new tab's search box sends what is typed to the default search engine through Chrome. |
 | topSites | The new tab shows the most visited sites as shortcuts, like Chrome's own new tab. |
 | Content script on all sites | The sidebar is drawn beside every website, and recall reads the site's address to show notes about it. Atlas never reads the page's content; it only moves the page over to make room for the sidebar. |
-| New tab override | Chrome does not let extensions draw on its own new tab, so Atlas supplies a new tab with the same layout and the sidebar. |
+| New tab override | Chrome does not let extensions draw on its own new tab, so Atlas supplies a new tab with the same layout and the sidebar. The search goes to the user's default engine through chrome.search. |
 
 **Remote code:** No. All code is in the package.
 
