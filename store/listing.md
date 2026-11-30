@@ -72,6 +72,8 @@ Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.
 
 **Remote code:** No. All code is in the package.
 
-**Data usage:** Atlas collects no user data. Tick none of the data types. Certify all three statements (no selling, no unrelated use, no creditworthiness or lending use).
+**Submitted:** 2026-11-29, item ID kiejbgnhaelhnjpgpkefalakbgnjafne, publisher display name Atlas, non-trader, free, public, all regions, publish automatically after review. Google flagged broad host permissions for an in-depth review, which the sidebar on every site needs.
 
-**Privacy policy URL:** https://github.com/DrewDawson2027/atlas-sidebar/blob/main/PRIVACY.md
+**Data usage:** Tick Web history only. Atlas keeps tab addresses and titles in projects and reads site addresses for recall, all on the computer; Google's user data FAQ says data handled only on the device must still be declared. Certify all three statements (no selling, no unrelated use, no creditworthiness or lending use).
+
+**Privacy policy URL:** https://drewdawson2027.github.io/atlas-sidebar/PRIVACY.html (GitHub Pages; the store's checker could not reach the github.com file page)
