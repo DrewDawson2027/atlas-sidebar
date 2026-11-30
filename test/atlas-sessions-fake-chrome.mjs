@@ -194,7 +194,10 @@ export function createFakeChrome({ incognitoWindows = false } = {}) {
         return { ...tab };
       },
       async query(filter = {}) {
-        return [...tabs.values()].filter(tab => Object.entries(filter).every(([key, value]) => tab[key] === value)).map(tab => ({ ...tab }));
+        // lastFocusedWindow / currentWindow pick the focused window, as in Chrome.
+        const { lastFocusedWindow, currentWindow, ...rest } = filter;
+        const scoped = lastFocusedWindow || currentWindow ? [...windows.values()].find(w => w.focused)?.id : undefined;
+        return [...tabs.values()].filter(tab => (scoped === undefined || tab.windowId === scoped) && Object.entries(rest).every(([key, value]) => tab[key] === value)).map(tab => ({ ...tab }));
       },
       async get(tabId) {
         const tab = tabs.get(tabId);

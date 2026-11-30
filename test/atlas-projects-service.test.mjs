@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeChrome, senderForPage, senderForContentScript, sendMessage, extensionUrl } from './atlas-sessions-fake-chrome.mjs';
-import { createProjectsService, PENDING_KEY, WELCOME_PATH, SEEN_KEY, SEEN_ALARM } from '../extension/projects/projects-service.js';
+import { createProjectsService, retireOldNewTab, NEWTAB_PATH, PENDING_KEY, WELCOME_PATH, SEEN_KEY, SEEN_ALARM } from '../extension/projects/projects-service.js';
 import * as M from '../extension/projects/projects-model.js';
 
 const SIDEBAR = senderForPage('onpage/sidebar.html', { tab: { id: 1, windowId: 1, groupId: -1 } });
@@ -13,6 +13,7 @@ function setup(layout, opts = {}) {
   const chrome = createFakeChrome();
   if (layout) chrome.seed(layout);
   chrome.action = { onClicked: { listeners: [], addListener(fn) { this.listeners.push(fn); } } };
+  chrome.commands = { onCommand: { listeners: [], addListener(fn) { this.listeners.push(fn); } } };
   chrome.tabs.ungroup = async ids => { for (const id of [].concat(ids)) chrome.model.tabs.get(id).groupId = -1; };
   let n = 0;
   const timers = [];
@@ -246,6 +247,45 @@ test('the toolbar button: a website flips shown, a Chrome page opens your latest
   assert.equal(chrome.model.tabs.size, before + 1, 'chrome://newtab/ is Chrome\'s page as well');
   assert.match(newest().url, /\/pages\/page\.html\?id=new$/);
   assert.equal(await shown(), true);
+});
+
+// Code review, 2026-11-30: with Atlas's new tab gone, the button and Alt+Shift+S toggle only where the
+// sidebar is drawn (websites and a Page in its own tab). Chrome's new tab and Atlas's Settings open the
+// latest Page instead, so neither hides the sidebar out of sight.
+test('the button and the shortcut toggle only where the sidebar shows', async () => {
+  const { chrome } = setup([{ focused: true, tabs: [{ url: 'chrome://newtab/', active: true }], groups: {} }]);
+  const shown = async () => (await chrome.storage.local.get(M.SIDEBAR_KEY))[M.SIDEBAR_KEY]?.shown;
+  const tick = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); };
+  const newest = () => [...chrome.model.tabs.values()].at(-1);
+  await chrome.storage.local.set({ 'atlas.page.new': { id: 'new', title: 'New', blocks: [], updatedAt: 9e15 } });
+  let before = chrome.model.tabs.size;
+  chrome.commands.onCommand.listeners[0]('toggle-sidebar'); await tick();
+  assert.equal(chrome.model.tabs.size, before + 1, 'the shortcut on Chrome\'s new tab opens a tab');
+  assert.match(newest().url, /\/pages\/page\.html\?id=new$/, 'with the latest Page');
+  assert.notEqual(await shown(), false, 'and leaves the sidebar on');
+  const [first] = [...chrome.model.tabs.values()];
+  before = chrome.model.tabs.size;
+  chrome.action.onClicked.listeners[0]({ ...first, url: chrome.runtime.getURL('projects/settings.html') }); await tick();
+  assert.equal(chrome.model.tabs.size, before + 1, 'Atlas\'s Settings has no sidebar, so the button opens the latest Page');
+  assert.notEqual(await shown(), false);
+  before = chrome.model.tabs.size;
+  chrome.action.onClicked.listeners[0]({ ...first, url: chrome.runtime.getURL('pages/page.html') + '?id=new' }); await tick();
+  assert.equal(await shown(), false, 'a Page in its own tab toggles like a website');
+  assert.equal(chrome.model.tabs.size, before, 'without opening a tab');
+});
+
+// A tab left on the retired new tab page after the update goes to Chrome's own new tab, and the old
+// page's shortcuts are removed.
+test('updating retires the old new tab page and its shortcuts', async () => {
+  const { chrome } = setup([{ focused: true, tabs: [{ url: 'https://a.com', active: true }, { url: 'chrome://newtab/' }], groups: {} }]);
+  const [, blank] = [...chrome.model.tabs.values()];
+  chrome.model.tabs.get(blank.id).url = chrome.runtime.getURL(NEWTAB_PATH);
+  await chrome.storage.local.set({ 'atlas.ntp.shortcuts': [{ url: 'https://x.com', title: 'X' }], 'atlas.ntp.hidden': ['https://y.com'], keep: 1 });
+  await retireOldNewTab(chrome);
+  assert.equal(chrome.model.tabs.get(blank.id).url, 'chrome://newtab/');
+  assert.equal(chrome.model.tabs.get([...chrome.model.tabs.keys()][0]).url, 'https://a.com', 'other tabs stay');
+  const left = await chrome.storage.local.get(['atlas.ntp.shortcuts', 'atlas.ntp.hidden', 'keep']);
+  assert.deepEqual(left, { keep: 1 });
 });
 
 // Drew, 2026-11-26: three projects made together all came out pink.

@@ -52,7 +52,7 @@
   // instead of floating over the site (Drew, 2026-11-28: a note lying over YouTube at 1100 "looks so
   // weird"). Sites have their own layout for narrow windows; a panel on top of one looks broken.
   const SITE_ROOM = 800;
-  // Atlas's own pages (a Page in its own tab, Settings, Welcome back) are built for any width, so the note
+  // A Page in its own tab (the one Atlas page that loads this script) is built for any width, so the note
   // always sits beside them and never covers them.
   const OWN = location.protocol === 'chrome-extension:';
   // A Page open in its own tab never opens again in the note panel beside itself.

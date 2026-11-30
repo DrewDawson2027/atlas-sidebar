@@ -619,10 +619,12 @@ export function createProjectsService({
 
   async function clickedToolbar(tab) {
     const url = tab?.url || tab?.pendingUrl || '';
-    if (!url || /^https?:/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
-    // Chrome keeps add-ons off its own pages (its new tab, settings, the Web Store), so there the
-    // button opens your latest Page in its own tab instead, where the sidebar shows; with no Pages
-    // yet it starts one.
+    // The sidebar is drawn on websites and on a Page in its own tab, so there the button shows or
+    // hides it.
+    if (!url || /^https?:/i.test(url) || url.split(/[?#]/)[0] === api.runtime.getURL(Pages.PAGE_PATH)) return toggleSidebar();
+    // Chrome keeps add-ons off its own pages (its new tab, settings, the Web Store), and Atlas's
+    // Settings, Welcome back and Import pages carry no sidebar, so there the button opens your
+    // latest Page in its own tab instead, where the sidebar shows; with no Pages yet it starts one.
     await setSidebar({ shown: true });
     const pageId = await latestPageId();
     const target = pageId ? Pages.pageUrl(api.runtime, pageId) : (await Pages.createPage(api.runtime, local, 'blank')).url;
@@ -664,6 +666,12 @@ export function createProjectsService({
     // sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store, its new
     // tab), so there it opens your latest Page in its own tab, with the sidebar showing.
     api.action?.onClicked?.addListener(tab => { void clickedToolbar(tab).catch(() => {}); });
+    // Alt+Shift+S does the same as the toolbar button for the tab in front, so on Chrome's new tab it
+    // opens your latest Page instead of hiding the sidebar on every site out of sight.
+    api.commands?.onCommand?.addListener(command => {
+      if (command !== 'toggle-sidebar') return;
+      void api.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => clickedToolbar(tab)).catch(() => {});
+    });
     api.alarms?.onAlarm?.addListener(alarm => { if (alarm?.name === SEEN_ALARM) void markSeen().catch(() => {}); });
     if (api.alarms?.get) {
       void (async () => { if (!(await api.alarms.get(SEEN_ALARM))) await api.alarms.create(SEEN_ALARM, { periodInMinutes: 1 }); })().catch(() => {});
@@ -697,6 +705,7 @@ export function initProjectsBackground({ settle } = {}) {
     // The rail and note got narrower (2026-11-27). Someone still on the old defaults moves to the new
     // ones; a width they dragged to themselves is kept.
     if (details?.reason === 'update') void narrowOldDefaults().catch(() => {});
+    if (details?.reason === 'update') void retireOldNewTab().catch(() => {});
   });
   void service.syncNow().catch(() => {});
   return service;
@@ -715,5 +724,15 @@ export async function narrowOldDefaults(storage = chrome.storage.local) {
   if ((got[ONCE] || 0) < 2) next.folded = true;
   const changed = next.width !== stored.width || next.noteWidth !== stored.noteWidth || next.folded !== stored.folded;
   await storage.set(changed ? { [KEY]: next, [ONCE]: 2 } : { [ONCE]: 2 });
+}
+// 0.4.1 retired Atlas's new tab page (Drew, 2026-11-30). A tab still showing it after the update
+// would be a missing page, so it becomes Chrome's own new tab, and the old page's shortcuts go.
+export async function retireOldNewTab(api = chrome) {
+  const old = api.runtime.getURL(NEWTAB_PATH);
+  const tabs = await api.tabs.query({});
+  for (const tab of tabs) {
+    if ((tab.url || tab.pendingUrl || '').split(/[?#]/)[0] === old) await api.tabs.update(tab.id, { url: 'chrome://newtab/' }).catch(() => {});
+  }
+  await api.storage.local.remove(['atlas.ntp.shortcuts', 'atlas.ntp.hidden']);
 }
 export const toggleSidebar = () => (service ? service.toggleSidebar() : Promise.resolve(false));

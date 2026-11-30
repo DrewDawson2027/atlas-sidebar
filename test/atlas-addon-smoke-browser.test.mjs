@@ -45,7 +45,7 @@ test('a new tab is Chrome\'s own page, and the sidebar is on the site it goes to
     const page = await browser.newPage();
     await page.goto('chrome://newtab/');
     await sleep(800);
-    assert.ok(!page.url().startsWith('chrome-extension://'), `the new tab is Chrome's (${page.url()})`);
+    assert.match(page.url(), /^chrome:\/\/(new-tab-page|newtab)\//, `the new tab is Chrome's own (${page.url()})`);
     assert.ok(!page.frames().some(f => /onpage\/sidebar\.html/.test(f.url())), 'Chrome keeps add-ons off its own new tab');
     // Going somewhere from it, the sidebar is there.
     const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Site</title><h1>A site</h1>'); });
@@ -55,7 +55,7 @@ test('a new tab is Chrome\'s own page, and the sidebar is on the site it goes to
       let found = false;
       for (let i = 0; i < 40 && !found; i++) { found = page.frames().some(f => /onpage\/sidebar\.html/.test(f.url())); if (!found) await sleep(150); }
       assert.ok(found, 'the sidebar is on the site the new tab went to');
-    } finally { server.close(); }
+    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   });
 });
 

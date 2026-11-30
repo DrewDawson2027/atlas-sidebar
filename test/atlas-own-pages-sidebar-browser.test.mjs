@@ -1,5 +1,5 @@
 // Hands-on test, 2026-11-27: Drew saw the sidebar vanish when a Page opened in its own tab, and a
-// note panel cover the new tab's list. On Atlas's own pages (a Page in its own tab) the sidebar
+// note panel cover a list. On Atlas's own pages (a Page in its own tab) the sidebar
 // stays, the note sits beside the page and never floats over it, and a Page never opens a second
 // copy of itself in the panel. Skipped when puppeteer-core or the browser is not installed.
 import test from 'node:test';

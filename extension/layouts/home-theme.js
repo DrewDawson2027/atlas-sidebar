@@ -1,7 +1,7 @@
 // Atlas Home follows the theme the person chose in Settings, Appearance.
 //
 // The rail, the Routines page and the settings pages already read `atlas.theme`
-// and paint the --ui-* tokens; this does the same for the new tab page so Home
+// and paint the --ui-* tokens; this does the same for Atlas's own pages so Home
 // is not the one screen left in a different colour. It only applies the theme
 // (themes/themes.js owns the names and the custom colours) and keeps it current
 // when Settings changes it or the system flips between light and dark.
