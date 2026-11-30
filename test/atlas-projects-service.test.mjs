@@ -220,9 +220,8 @@ test('the toolbar button flips shown', async () => {
 });
 
 // Drew, 2026-11-26: clicking the Atlas button on a Chrome page did nothing he could see.
-// 2026-11-29: the new tab is Chrome's own page again, where add-ons can't draw, so a Chrome page
-// opens your latest Page in its own tab, or starts one when there are none. Atlas's own new tab
-// (chrome://newtab/, back 2026-11-29 so the sidebar stays on new tabs) toggles like a website.
+// A Chrome page, its own new tab included (Atlas replaces no new tab since 2026-11-30), opens your
+// latest Page in its own tab, or starts one when there are none.
 test('the toolbar button: a website flips shown, a Chrome page opens your latest Page with the sidebar', async () => {
   const { chrome } = setup([{ focused: true, tabs: [{ url: 'https://a.com', active: true }, { url: 'chrome://settings/' }], groups: {} }]);
   const [site, settings] = [...chrome.model.tabs.values()];
@@ -244,8 +243,9 @@ test('the toolbar button: a website flips shown, a Chrome page opens your latest
   assert.equal(await shown(), true);
   before = chrome.model.tabs.size;
   chrome.action.onClicked.listeners[0]({ ...site, url: 'chrome://newtab/' }); await tick();
-  assert.equal(await shown(), false, 'Atlas\'s own new tab toggles like a website');
-  assert.equal(chrome.model.tabs.size, before, 'without opening a tab');
+  assert.equal(chrome.model.tabs.size, before + 1, 'chrome://newtab/ is Chrome\'s page as well');
+  assert.match(newest().url, /\/pages\/page\.html\?id=new$/);
+  assert.equal(await shown(), true);
 });
 
 // Drew, 2026-11-26: three projects made together all came out pink.

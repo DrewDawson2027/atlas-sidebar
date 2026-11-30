@@ -85,7 +85,7 @@ document.addEventListener('error', event => {
   delete img.dataset.fallback;
 }, true);
 function favicon(url) {
-  // Atlas's own new tab and Pages have no site icon of their own: show Atlas's.
+  // Atlas's own pages have no site icon of their own: show Atlas's.
   if (String(url || '').startsWith(chrome.runtime.getURL(''))) return chrome.runtime.getURL('icons/atlas-32.png');
   try {
     const u = new URL(chrome.runtime.getURL('/_favicon/'));

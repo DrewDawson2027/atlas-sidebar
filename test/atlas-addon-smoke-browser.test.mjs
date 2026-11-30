@@ -5,10 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { extension, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
-const PAGES = ['newtab/newtab.html', 'projects/settings.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
+const PAGES = ['projects/settings.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'sessions/import.html', 'pages/page.html', 'onpage/sidebar.html'];
 
 test('every extension page opens with no error or missing file', { skip, timeout: 120_000 }, async () => {
   await withExtension(async ({ browser, base }) => {
@@ -32,59 +33,29 @@ test('every extension page opens with no error or missing file', { skip, timeout
   });
 });
 
-// Drew, 2026-11-28: a new tab should look like Chrome's own, not an Atlas page. Drew, 2026-11-26 and
-// 2026-11-29: the sidebar must not vanish on a new tab. Chrome lets no add-on draw on its own new tab,
-// so Atlas's new tab copies Chrome's layout (a search box over the most visited sites), lists nothing
-// of Atlas's own, and the sidebar sits beside it.
-test('a new tab looks like Chrome\'s, with the sidebar beside it', { skip, timeout: 60_000 }, async () => {
+// Drew, 2026-11-30: Chrome puts an "Atlas / Customize Chrome" bar along the bottom of any new tab an
+// add-on replaces, and no add-on can turn it off; "we dont want that on anyones chrome". So a new tab
+// is Chrome's own page again: the manifest replaces nothing, asks for no search or topSites, and the
+// sidebar comes back on the first website.
+test('a new tab is Chrome\'s own page, and the sidebar is on the site it goes to', { skip, timeout: 60_000 }, async () => {
   await withExtension(async ({ browser, seed }) => {
-    await seed.evaluate(async () => {
-      const Model = await import('/pages/pages-model.js');
-      await chrome.storage.local.set({ 'atlas.page.p1': Model.blankPage({ id: 'p1', title: 'Open note' }), 'atlas.sidebar': { shown: true, folded: false, width: 300, note: 'p1', noteWidth: 400 } });
-    });
+    const manifest = await seed.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.chrome_url_overrides, undefined, 'Atlas does not replace the new tab page');
+    assert.ok(!manifest.permissions.includes('search') && !manifest.permissions.includes('topSites'), 'and asks for nothing the old new tab needed');
     const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
     await page.goto('chrome://newtab/');
     await sleep(800);
-    assert.match(page.url(), /newtab\/newtab\.html|chrome:\/\/newtab/);
-    assert.equal(await page.title(), 'New Tab');
-    // Its tab icon is see-through, not Atlas's A (Drew, 2026-11-29).
-    const icon = await page.$eval('link[rel="icon"]', l => l.href);
-    assert.match(icon, /\/newtab\/blank-32\.png$/);
-    assert.equal(await page.evaluate(async href => {
-      const bmp = await createImageBitmap(await (await fetch(href)).blob());
-      const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
-      c.drawImage(bmp, 0, 0);
-      return c.getImageData(0, 0, bmp.width, bmp.height).data.filter((v, i) => i % 4 === 3 && v !== 0).length;
-    }, icon), 0, 'every pixel of the tab icon is clear');
-    const frame = page.frames().find(f => /onpage\/sidebar\.html/.test(f.url()));
-    assert.ok(frame, 'the sidebar is on the new tab');
-    assert.ok(!page.frames().some(f => /pages\/page\.html/.test(f.url())), 'but not the open note, which waits for the next site');
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).marginLeft), '300px');
-    await frame.waitForSelector('[data-act="new"]');
-    // The new tab is in Open tabs at once, as New Tab with a plain page icon (Drew, 2026-11-29: it
-    // didn't show until something was searched).
-    await frame.waitForFunction(() => [...document.querySelectorAll('.trow.loose')].some(r => /New Tab/.test(r.textContent) && r.querySelector('svg.blankfav')), { timeout: 8000 });
-    assert.equal(await page.$eval('#q', i => i.placeholder), 'Search Google or type a URL', 'a search box like Chrome\'s');
-    assert.ok(await page.$('.logo'), 'the Google logo, as on Chrome\'s own');
-    assert.ok(await page.$('#tiles'), 'and a row for the most visited sites');
-    // Add shortcut works like Chrome's: the new shortcut shows, and its x removes it.
-    await page.click('#add-tile');
-    await page.type('#add-name', 'Example');
-    await page.type('#add-url', 'example.org');
-    await page.click('#add-done');
-    await page.waitForFunction(() => [...document.querySelectorAll('.tile .name')].some(n => n.textContent === 'Example'));
-    await page.$eval('.tile[href="https://example.org"] .remove', b => b.click());
-    await page.waitForFunction(() => ![...document.querySelectorAll('.tile .name')].some(n => n.textContent === 'Example'));
-    assert.equal(await page.$('#recent'), null, 'and no Atlas list of its own');
-    assert.ok((await page.content()).indexOf('Your recent Pages') === -1);
-    // An address opens it; anything else is a search with the browser's search engine.
-    await page.type('#q', 'example.com');
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(() => location.hostname === 'example.com', { timeout: 15_000 }).catch(() => {});
-    assert.match(page.url(), /^https:\/\/example\.com\//);
-    assert.deepEqual(errors, []);
+    assert.ok(!page.url().startsWith('chrome-extension://'), `the new tab is Chrome's (${page.url()})`);
+    assert.ok(!page.frames().some(f => /onpage\/sidebar\.html/.test(f.url())), 'Chrome keeps add-ons off its own new tab');
+    // Going somewhere from it, the sidebar is there.
+    const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Site</title><h1>A site</h1>'); });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
+      let found = false;
+      for (let i = 0; i < 40 && !found; i++) { found = page.frames().some(f => /onpage\/sidebar\.html/.test(f.url())); if (!found) await sleep(150); }
+      assert.ok(found, 'the sidebar is on the site the new tab went to');
+    } finally { server.close(); }
   });
 });
 

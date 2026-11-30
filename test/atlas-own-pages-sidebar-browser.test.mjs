@@ -1,5 +1,5 @@
 // Hands-on test, 2026-11-27: Drew saw the sidebar vanish when a Page opened in its own tab, and a
-// note panel cover the new tab's list. On Atlas's own pages (a Page tab, the new tab) the sidebar
+// note panel cover the new tab's list. On Atlas's own pages (a Page in its own tab) the sidebar
 // stays, the note sits beside the page and never floats over it, and a Page never opens a second
 // copy of itself in the panel. Skipped when puppeteer-core or the browser is not installed.
 import test from 'node:test';
@@ -43,14 +43,5 @@ test('a Page in its own tab keeps the sidebar, and a note beside an Atlas page n
     await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', note: 'p2' }));
     assert.ok(await until(() => noteFrame(own)), 'another Page opens beside it');
     assert.equal(await until(async () => (await marginOf(own)) === '700px' && '700px'), '700px', 'the note pushes the Page over, it does not float');
-
-    // The new tab keeps the sidebar but not the open note (Drew, 2026-11-29: an empty note beside a
-    // new tab looked wrong); the note comes back beside the next site.
-    const tab = await browser.newPage();
-    await tab.setViewport({ width: 1280, height: 900 });
-    await tab.goto(base.replace('/pages/page.html', '/newtab/newtab.html'));
-    assert.ok(await until(() => sidebarFrame(tab)), 'the sidebar is on the new tab');
-    assert.equal(await until(async () => (await marginOf(tab)) === '300px' && '300px'), '300px', 'only the list takes room on the new tab');
-    assert.ok(!noteFrame(tab), 'no note beside the new tab');
   });
 });

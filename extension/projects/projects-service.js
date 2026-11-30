@@ -20,6 +20,8 @@ import { SESSION_KEY as AGENT_TABS_KEY } from '../agent-tabs/agent-tabs-model.js
 export const LOCK = 'atlas.projects.write';
 export const PENDING_KEY = 'atlas.welcome.pending'; // chrome.storage.session: { offer: [ids], restored: [ids], at }
 export const WELCOME_PATH = 'projects/welcome.html';
+// Atlas's new tab page, retired 2026-11-30 (Drew: Chrome's own new tab, so Chrome adds no
+// "Atlas / Customize Chrome" bar). Tabs still showing it after an update count as blank.
 export const NEWTAB_PATH = 'newtab/newtab.html';
 export const SYNC_DELAY_MS = 400;
 // When Chrome was last seen running, for Welcome back's "Chrome closed at 11:42 AM today".
@@ -617,11 +619,10 @@ export function createProjectsService({
 
   async function clickedToolbar(tab) {
     const url = tab?.url || tab?.pendingUrl || '';
-    // chrome://newtab/ is Atlas's own new tab (it looks like Chrome's and carries the sidebar).
-    if (!url || /^https?:/i.test(url) || /^chrome:\/\/newtab\/?$/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
-    // Chrome keeps add-ons off its own pages (settings, the Web Store), so a new tab there would
-    // not help when the add-on's new tab is switched off. The button opens your latest Page in its
-    // own tab instead, where the sidebar shows; with no Pages yet it starts one.
+    if (!url || /^https?:/i.test(url) || url.startsWith(extensionOrigin())) return toggleSidebar();
+    // Chrome keeps add-ons off its own pages (its new tab, settings, the Web Store), so there the
+    // button opens your latest Page in its own tab instead, where the sidebar shows; with no Pages
+    // yet it starts one.
     await setSidebar({ shown: true });
     const pageId = await latestPageId();
     const target = pageId ? Pages.pageUrl(api.runtime, pageId) : (await Pages.createPage(api.runtime, local, 'blank')).url;
@@ -659,8 +660,8 @@ export function createProjectsService({
     api.tabGroups?.onUpdated?.addListener(scheduleSync);
     api.tabGroups?.onRemoved?.addListener(scheduleSync);
     api.tabGroups?.onMoved?.addListener(scheduleSync);
-    // The toolbar button always does something you can see. On a website or a new tab it shows or
-    // hides the sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store, its new
+    // The toolbar button always does something you can see. On a website it shows or hides the
+    // sidebar; Chrome keeps add-ons off its own pages (settings, the Web Store, its new
     // tab), so there it opens your latest Page in its own tab, with the sidebar showing.
     api.action?.onClicked?.addListener(tab => { void clickedToolbar(tab).catch(() => {}); });
     api.alarms?.onAlarm?.addListener(alarm => { if (alarm?.name === SEEN_ALARM) void markSeen().catch(() => {}); });
