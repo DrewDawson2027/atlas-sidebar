@@ -71,7 +71,7 @@ Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.
 
 **Submitted:** 2026-11-29, item ID kiejbgnhaelhnjpgpkefalakbgnjafne, publisher display name Atlas, non-trader, free, public, all regions, publish automatically after review. Google flagged broad host permissions for an in-depth review, which the sidebar on every site needs.
 
-**Version 0.4.1** (2026-11-30, not uploaded yet): Atlas no longer replaces the new tab page, so Chrome shows no "Atlas / Customize Chrome" bar and no "Change back to Google?" box. The search and topSites permissions and the new tab override are gone, and the third screenshot is now search. Package: `store/atlas-0.4.1.zip`.
+**Version 0.4.1** (submitted 2026-11-30, replacing 0.4.0 in review; pending review, publish automatically): Atlas no longer replaces the new tab page, so Chrome shows no "Atlas / Customize Chrome" bar and no "Change back to Google?" box. The search and topSites permissions and the new tab override are gone, and the third screenshot is now search. Package: `store/atlas-0.4.1.zip`.
 
 **Data usage:** Tick Web history only. Atlas keeps tab addresses and titles in projects and reads site addresses for recall, all on the computer; Google's user data FAQ says data handled only on the device must still be declared. Certify all three statements (no selling, no unrelated use, no creditworthiness or lending use).
 
