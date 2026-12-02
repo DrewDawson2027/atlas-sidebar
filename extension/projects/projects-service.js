@@ -67,6 +67,7 @@ export function createProjectsService({
   const extensionOrigin = () => api.runtime.getURL('');
   let timer = null;
   let releaseTries = 0;
+  let releaseTimer = null;
   let paused = 0; // while Atlas itself opens or closes a project, mirroring waits
 
   async function readModel() {
@@ -116,13 +117,19 @@ export function createProjectsService({
     const ids = await releasing();
     if (!ids.length) return;
     const held = (await api.tabs.query({})).filter(tab => ids.includes(tab.groupId));
-    if (held.length) await api.tabs.ungroup(held.map(tab => tab.id)).catch(() => {});
+    // One group at a time, so one Chrome still holds does not keep the others waiting.
+    for (const id of ids) {
+      const own = held.filter(tab => tab.groupId === id);
+      if (own.length) await api.tabs.ungroup(own.map(tab => tab.id)).catch(() => {});
+    }
     const still = new Set((await api.tabs.query({})).map(tab => tab.groupId));
     const left = ids.filter(id => still.has(id));
     if (left.length !== ids.length) await session.set({ [RELEASE_KEY]: left });
-    // A drag can last a while, so keep trying for a minute; after that the next tab change tries again.
+    // A drag can last a while, so try a set number of times; after that the next tab change tries again.
     releaseTries = left.length ? releaseTries + 1 : 0;
-    if (left.length && releaseTries <= RELEASE_TRIES) setTimer(() => { void syncNow().catch(() => {}); }, RELEASE_RETRY_MS);
+    if (releaseTimer !== null) clearTimer(releaseTimer);
+    releaseTimer = left.length && releaseTries <= RELEASE_TRIES
+      ? setTimer(() => { releaseTimer = null; void syncNow().catch(() => {}); }, RELEASE_RETRY_MS) : null;
   }
   // Groups the background-chat feature made for its chats (agent-tabs persists them per window).
   async function agentGroupIds() {
@@ -490,11 +497,16 @@ export function createProjectsService({
         // A group Chrome still holds is marked before its project goes, so no sync makes it a project again.
         const stuck = new Set((await api.tabs.query({})).map(tab => tab.groupId));
         const held = groupIds.map(Number).filter(gid => stuck.has(gid));
-        if (held.length) await session.set({ [RELEASE_KEY]: [...new Set([...await releasing(), ...held])] });
-        await local.set({ [M.STORAGE_KEY]: M.remove(synced.model, id) });
+        if (held.length) {
+          await session.set({ [RELEASE_KEY]: [...new Set([...await releasing(), ...held])] });
+          releaseTries = 0;
+          scheduleSync();
+        }
+        // The link to the group goes first: with no link, a marked group is left alone even if Atlas stops here.
         if (!same(live, synced.live) || groupIds.length) {
           await writeLive(Object.fromEntries(Object.entries(synced.live).filter(([, pid]) => pid !== id)));
         }
+        await local.set({ [M.STORAGE_KEY]: M.remove(synced.model, id) });
       });
       return { ok: true };
     },

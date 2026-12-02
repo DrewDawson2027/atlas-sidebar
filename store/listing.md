@@ -44,7 +44,7 @@ Everything stays on your computer. Atlas has no account, no server and no tracki
 
 Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.
 
-**Screenshots** (1280 by 800): `store/screenshots/1-projects.png`, `2-note.png`, `3-search.png`
+**Screenshots** (1280 by 800): `store/screenshots/1-projects.png`, `2-note.png`, `3-search.png`, `4-remind.png` (all four taken 2026-12-02)
 
 **Small promo tile** (440 by 280): `store/promo-small-440x280.png`
 
