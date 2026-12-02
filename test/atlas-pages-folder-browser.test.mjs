@@ -172,3 +172,86 @@ test('a Markdown file dropped into the folder becomes a Page with its relative i
   assert.deepEqual(result.doc.blocks.map(block => block.kind), ['heading', 'bullet', 'image']);
   assert.match(result.doc.blocks[2].src, /^atlas-img:[0-9a-f]{32}$/);
 }));
+
+// Loop prevention with the real writer active: scan imports/updates, the open Page's autosave
+// writes the file back, and later scans must treat that writeback as Atlas's own, never as a new
+// outside edit or another conflict.
+test('scan writeback cannot loop: new, outside edit, and both-changed conflict settle', { skip, timeout: 30_000 }, () => withExtension(async ({ browser, base, seed }) => {
+  await seedFolder(seed);
+  const writeNote = (name, text) => seed.evaluate(async ({ name, text }) => {
+    const Folder = await import('/pages/pages-folder.js');
+    const dir = await Folder.savedFolder();
+    const file = await dir.getFileHandle(name, { create: true });
+    const out = await file.createWritable();
+    await out.write(text);
+    await out.close();
+  }, { name, text });
+  const scan = () => seed.evaluate(async () => {
+    const Folder = await import('/pages/pages-folder.js');
+    return Folder.scanFolder(await Folder.savedFolder(), chrome.storage.local);
+  });
+  const state = () => seed.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    return {
+      docs: Object.keys(all).filter(key => key.startsWith('atlas.page.')).map(key => all[key]),
+      files: all['atlas.pageFiles'] || {},
+      seen: all['atlas.pageFilesSeen'] || {}
+    };
+  });
+  const quiet = result => result && result.added === 0 && result.updated === 0 && result.conflicts === 0;
+  const seenChange = async (id, before, ms = 7000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) {
+      const now = (await state()).seen[id];
+      if (now && (now.lastModified !== before.lastModified || now.size !== before.size || now.time !== before.time)) return now;
+    }
+    return (await state()).seen[id];
+  };
+
+  // (a) A dropped file becomes a Page; opening that Page turns its normal writer on.
+  await writeNote('Loop note.md', '# Loop note\n\nfirst imported words\n');
+  const first = await scan();
+  assert.equal(first.added, 1);
+  let now = await state();
+  const id = Object.keys(now.files)[0];
+  const importedSeen = now.seen[id];
+  const page = await browser.newPage();
+  await page.goto(`${base}?id=${id}`);
+  await page.waitForSelector('[data-rich]');
+  const writtenSeen = await seenChange(id, importedSeen);
+  assert.notDeepEqual(writtenSeen, importedSeen, 'the open page wrote the imported file back');
+  assert.ok(quiet(await scan()), 'first scan after writeback is quiet');
+  assert.ok(quiet(await scan()), 'second scan after writeback is quiet');
+  now = await state();
+  assert.equal(now.docs.length, 1, 'writeback did not add pages');
+  assert.equal(now.docs.some(doc => doc.title.includes('(from folder)')), false);
+
+  // (b) An outside edit with the Page unchanged updates the Page; its writeback is also quiet.
+  await writeNote('Loop note.md', '# Loop note\n\noutside revision\n');
+  const outside = await scan();
+  assert.equal(outside.updated, 1);
+  now = await state();
+  assert.equal(now.docs[0].blocks.map(block => block.runs?.map(run => run.text).join('')).join('\n'), 'outside revision');
+  const updatedSeen = now.seen[id];
+  await seenChange(id, updatedSeen);
+  assert.ok(quiet(await scan()), 'first scan after update writeback is quiet');
+  assert.ok(quiet(await scan()), 'second scan after update writeback is quiet');
+  now = await state();
+  assert.equal(now.docs.length, 1);
+
+  // (c) Both sides change: exactly one copy is made, and later scans do not make another.
+  await seed.evaluate(async id => {
+    const Store = await import('/pages/pages-store.js');
+    await Store.mutate(chrome.storage.local, id, doc => ({ ...doc, blocks: [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas revision' }] }] }));
+  }, id);
+  // The writer debounces for most of a second; this outside write and scan land inside that window.
+  await writeNote('Loop note.md', '# Loop note\n\noutside conflicting revision\n');
+  const conflict = await scan();
+  assert.equal(conflict.conflicts, 1);
+  await sleep(1800);
+  assert.ok(quiet(await scan()), 'first scan after conflict writeback is quiet');
+  assert.ok(quiet(await scan()), 'second scan after conflict writeback is quiet');
+  now = await state();
+  const copies = now.docs.filter(doc => doc.title === 'Loop note (from folder)');
+  assert.equal(copies.length, 1, 'exactly one conflict copy');
+  assert.equal(now.docs.length, 2, 'no repeated conflict copies');
+}));

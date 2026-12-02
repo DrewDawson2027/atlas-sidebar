@@ -44,7 +44,7 @@ test('a structured Markdown paste becomes blocks, a single-line paste stays inli
     '## Findings',
     '',
     '- first point',
-    '- second point',
+    '- second point [OpenAI](https://openai.com)',
     '',
     '| Name | Score |',
     '| --- | --- |',
@@ -59,9 +59,10 @@ test('a structured Markdown paste becomes blocks, a single-line paste stays inli
   assert.deepEqual(stored.blocks.map(block => block.kind), ['para', 'heading', 'bullet', 'bullet', 'table']);
   assert.equal(stored.blocks[1].level, 2);
   assert.equal(stored.blocks[1].runs[0].text, 'Findings');
+  assert.equal(stored.blocks[3].runs.find(run => run.text === 'OpenAI')?.href, 'https://openai.com/', 'a Markdown link is a real clickable link run');
   assert.equal(stored.blocks[4].rows[0].cells.c2, '9');
   assert.equal(await page.$eval('[data-rich]', node => node.textContent), 'just one line', 'the original line is still first');
-  assert.equal(await page.$$eval('[data-rich]', nodes => nodes.map(node => node.textContent).join('|')), 'just one line|Findings|first point|second point', 'rich pasted blocks are on screen');
+  assert.equal(await page.$$eval('[data-rich]', nodes => nodes.map(node => node.textContent).join('|')), 'just one line|Findings|first point|second point OpenAI', 'rich pasted blocks are on screen');
 
   await page.keyboard.down('Meta');
   await page.keyboard.press('z');
@@ -76,7 +77,7 @@ test('a structured Markdown paste becomes blocks, a single-line paste stays inli
   // When plain text has lost the structure but HTML still has it, the inert HTML copy is used.
   await paste(
     'HTML answer\nalpha\ndone\nremember',
-    '<h2>HTML answer</h2><ul><li>alpha</li><li><input type="checkbox" checked>done</li></ul><blockquote>remember</blockquote>'
+    '<h2>HTML answer</h2><ul><li>alpha <a href="https://example.com">site</a></li><li><input type="checkbox" checked>done</li></ul><blockquote>remember</blockquote>'
   );
   const htmlPaste = await until(() => seed.evaluate(async id => {
     const doc = (await chrome.storage.local.get(`atlas.page.${id}`))[`atlas.page.${id}`];
@@ -84,6 +85,7 @@ test('a structured Markdown paste becomes blocks, a single-line paste stays inli
   }, id));
   assert.ok(htmlPaste, 'the HTML paste was saved');
   assert.deepEqual(htmlPaste.blocks.slice(1).map(block => block.kind), ['heading', 'bullet', 'todo', 'callout']);
+  assert.equal(htmlPaste.blocks[2].runs.find(run => run.text === 'site')?.href, 'https://example.com/', 'an HTML link is a real clickable link run');
   assert.equal(htmlPaste.blocks[3].done, true);
   assert.deepEqual(errors, []);
 }));

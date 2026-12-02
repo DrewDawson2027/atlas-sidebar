@@ -193,14 +193,19 @@ export function inlineMarkdown(text, marks = {}, depth = 0) {
           flush();
           const label = source.slice(at + 1, labelEnd);
           const href = decodeHref(source.slice(labelEnd + 2, hrefEnd));
-          // The paste/import model keeps links as readable text. A link whose label is its address
-          // stays just the address; otherwise the address follows the label in parentheses.
-          const linkText = label === href ? href : `${label} (${href})`;
-          out.push(...inlineMarkdown(linkText, marks, depth + 1));
+          // Links are real link runs. normalizeRuns drops an unsafe scheme but keeps the text.
+          out.push(...inlineMarkdown(label || href, { ...marks, href }, depth + 1));
           at = hrefEnd + 1;
           continue;
         }
       }
+    }
+    const auto = /^<((?:https?:|mailto:)[^>\s]+)>/.exec(rest);
+    if (auto) {
+      flush();
+      pushRun(out, auto[1], { ...marks, href: decodeHref(auto[1]) });
+      at += auto[0].length;
+      continue;
     }
     let matched = false;
     for (const [delimiter, mark] of MARK_DELIMITERS) {

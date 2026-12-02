@@ -157,6 +157,11 @@ async function fileStat(dir, name) {
 const sameStat = (a, b) => Boolean(a && b) && a.lastModified === b.lastModified && a.size === b.size;
 async function markSeen(storage, pageId, stat, time) {
   const latest = (await storage.get(SEEN_KEY))[SEEN_KEY] || {};
+  const existing = latest[pageId];
+  // A folder writeback can race a scan. The writeback's file is newer than the file the scan
+  // read, so a stale scan record must never replace it whichever ordering the two finish in.
+  if (existing && ((existing.time || 0) > (time || 0)
+    || ((existing.time || 0) === (time || 0) && (existing.lastModified || 0) > (stat.lastModified || 0)))) return;
   await storage.set({ [SEEN_KEY]: { ...latest, [pageId]: { lastModified: stat.lastModified || 0, size: stat.size || 0, time: time || 0 } } });
 }
 async function mapFile(storage, pageId, name) {
@@ -208,7 +213,7 @@ async function resolveFolderImages(dir, text) {
   for (const [whole, alt, src] of [...out.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]) {
     if (/^(data:|https?:)/i.test(src)) continue;
     const data = await readRelativeFile(dir, src);
-    if (data) out = out.replace(whole, `![${alt}](${data})`);
+    if (data) out = out.replace(whole, () => `![${alt}](${data})`);
   }
   return out;
 }
@@ -241,6 +246,7 @@ async function scanNow(dir, storage, runtime, now) {
   for await (const [name, handle] of topLevel(dir)) {
     if (handle.kind !== 'file' || !/\.md$/i.test(name) || name.startsWith('.')) continue;
     const file = await (typeof handle.getFile === 'function' ? handle : await dir.getFileHandle(name)).getFile();
+    if ((file.size || 0) > 2 * 1024 * 1024) continue;
     const stat = { lastModified: file.lastModified || 0, size: file.size || 0 };
     const pageId = byName.get(name.toLowerCase());
     if (!pageId) {

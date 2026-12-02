@@ -109,7 +109,7 @@ const withoutIds = value => JSON.parse(JSON.stringify(value, (key, entry) => (
 test('fromMarkdown round-trips every rich kind, marks, a todo, a table, a divider and a callout', () => {
   const blocks = [
     { id: 'h', kind: 'heading', level: 2, runs: [{ text: 'Plan' }] },
-    { id: 'p', kind: 'para', runs: [{ text: 'Read ' }, { text: 'this', b: true }, { text: ' and ' }, { text: 'that', i: true }, { text: ' x ' }, { text: 'x()', code: true }, { text: ' ' }, { text: 'old', s: true }] },
+    { id: 'p', kind: 'para', runs: [{ text: 'Read ' }, { text: 'this', b: true }, { text: ' and ' }, { text: 'that', i: true }, { text: ' x ' }, { text: 'x()', code: true }, { text: ' ' }, { text: 'old', s: true }, { text: ' ' }, { text: 'docs', href: 'https://example.com/a' }] },
     { id: 't', kind: 'todo', done: true, runs: [{ text: 'call Sam' }] },
     { id: 'b', kind: 'bullet', runs: [{ text: 'one' }] },
     { id: 'c', kind: 'callout', emoji: '💡', runs: [{ text: 'Exam is Friday' }] },
@@ -155,10 +155,12 @@ test('ChatGPT and Claude shaped answers parse into headings, flattened bullets, 
   assert.equal(claude.blocks[3].done, true);
 });
 
-test('links become readable text, data images become image blocks, and remote images fall back safely', () => {
+test('links stay clickable link runs, data images become image blocks, and remote images fall back safely', () => {
   const png = 'data:image/png;base64,iVBORw0KGgo=';
-  const parsed = Md.fromMarkdown(`# T\n\nSee [the docs](https://example.com/a) and [https://example.com/b](https://example.com/b)\n\n![Diagram](${png})\n![Remote](https://example.com/x.png)`);
-  assert.equal(parsed.blocks[0].runs.map(run => run.text).join(''), 'See the docs (https://example.com/a) and https://example.com/b');
+  const parsed = Md.fromMarkdown(`# T\n\nSee [the docs](https://example.com/a) and <https://example.com/b>\n\n![Diagram](${png})\n![Remote](https://example.com/x.png)`);
+  assert.equal(parsed.blocks[0].runs.map(run => run.text).join(''), 'See the docs and https://example.com/b');
+  assert.equal(parsed.blocks[0].runs.find(run => run.text === 'the docs').href, 'https://example.com/a');
+  assert.equal(parsed.blocks[0].runs.find(run => run.text === 'https://example.com/b').href, 'https://example.com/b');
   assert.equal(parsed.blocks[1].kind, 'image');
   assert.equal(parsed.blocks[1].caption, 'Diagram');
   assert.deepEqual(parsed.blocks[2], { id: parsed.blocks[2].id, kind: 'para', runs: [{ text: 'Remote' }] });
