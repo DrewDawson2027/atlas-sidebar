@@ -141,3 +141,34 @@ test('a deleted page\'s file moves into Atlas trash on a real folder', { skip },
   assert.deepEqual(await listFiles(seed), ['Atlas trash']);
   assert.match(await readFile(seed, 'Atlas trash', 'Old plan.md'), /keep these words/);
 }));
+
+// Reading back on a real folder handle: a Markdown file dropped into the folder becomes a Page,
+// and a relative images/ reference becomes a stored Page image.
+test('a Markdown file dropped into the folder becomes a Page with its relative image', { skip }, () => withExtension(async ({ seed }) => {
+  await seedFolder(seed);
+  const result = await seed.evaluate(async () => {
+    const Folder = await import('/pages/pages-folder.js');
+    const dir = await Folder.savedFolder();
+    const write = async (place, name, data) => {
+      const file = await place.getFileHandle(name, { create: true });
+      const out = await file.createWritable();
+      await out.write(data);
+      await out.close();
+    };
+    const images = await dir.getDirectoryHandle('images', { create: true });
+    // The smallest valid PNG header bytes are enough here: Atlas stores bytes, it does not judge the picture.
+    await write(images, 'tiny.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    await write(dir, 'Dropped.md', '# Dropped note\n\n## From Claude\n- saved here\n\n![tiny](images/tiny.png)\n');
+    const first = await Folder.scanFolder(dir, chrome.storage.local);
+    const second = await Folder.scanFolder(dir, chrome.storage.local);
+    const all = await chrome.storage.local.get(null);
+    const docs = Object.keys(all).filter(key => key.startsWith('atlas.page.')).map(key => all[key]);
+    const doc = docs.find(entry => entry.title === 'Dropped note');
+    return { first, second, doc };
+  });
+  assert.equal(result.first.added, 1);
+  assert.equal(result.second.added + result.second.updated + result.second.conflicts, 0, 'the second scan is a no-op');
+  assert.ok(result.doc, 'the dropped file became a Page');
+  assert.deepEqual(result.doc.blocks.map(block => block.kind), ['heading', 'bullet', 'image']);
+  assert.match(result.doc.blocks[2].src, /^atlas-img:[0-9a-f]{32}$/);
+}));

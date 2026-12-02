@@ -799,6 +799,7 @@ darkQuery.addEventListener('change', applyTheme);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && overlayOpen()) { event.preventDefault(); closeOverlay(); }
 });
+window.addEventListener('focus', () => { if (folder.status === 'granted') void Folder.scanSavedFolder(storage).catch(() => {}); });
 
 // ---- Opening --------------------------------------------------------------------------
 
@@ -849,6 +850,7 @@ async function connectFolder() {
   folder.status = folder.handle ? await Folder.permission(folder.handle) : 'none';
   showFolderBar();
   scheduleMirror(0);
+  if (folder.status === 'granted') void Folder.scanSavedFolder(storage).catch(() => {});
 }
 
 function showFolderBar() {

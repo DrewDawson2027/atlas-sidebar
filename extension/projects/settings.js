@@ -70,7 +70,7 @@ $('#key-change').addEventListener('click', () => void chrome.tabs.create({ url: 
 
 async function showFolder() {
   const handle = await Folder.savedFolder().catch(() => null);
-  $('#folder-desc').textContent = handle ? `On. Each Page is saved as a Markdown file in “${handle.name}” and kept up to date.` : 'Off. Your Pages are saved in Atlas.';
+  $('#folder-desc').textContent = handle ? `On. Each Page is saved as a Markdown file in “${handle.name}” and kept up to date. Notes dropped into the folder show up in Atlas.` : 'Off. Your Pages are saved in Atlas.';
   $('#folder-pick').textContent = handle ? 'Change folder' : 'Choose folder';
   $('#folder-stop').hidden = !handle;
 }

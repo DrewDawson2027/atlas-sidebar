@@ -9,11 +9,17 @@
 // is a copy, so losing access never loses a note.
 
 import * as Images from './pages-images.js';
+import * as Model from './pages-model.js';
 import * as Md from './pages-markdown.js';
 import * as Store from './pages-store.js';
 
 // Which file each Page was last written to, so a rename removes the old file: { pageId: name }.
 export const FILES_KEY = 'atlas.pageFiles';
+// What Atlas last saw for each mapped file: { pageId: { lastModified, size, time } }. time is the
+// page's updatedAt at that write/import, so an outside edit can be told apart from a Page edit.
+export const SEEN_KEY = 'atlas.pageFilesSeen';
+export const SCAN_KEY = 'atlas.pageFilesScan';
+export const SCAN_MS = 30 * 1000;
 const DB = 'atlas-pages-folder';
 const STORE = 'handles';
 const KEY = 'folder';
@@ -135,7 +141,160 @@ async function writePageNow(dir, storage, doc) {
     const latest = (await storage.get(FILES_KEY))[FILES_KEY] || {};
     await storage.set({ [FILES_KEY]: { ...latest, [doc.id]: name } });
   }
+  await markSeen(storage, doc.id, await fileStat(dir, name), doc.updatedAt || Date.now());
   return name;
+}
+
+
+// ---- Reading notes back -----------------------------------------------------------------
+
+async function fileStat(dir, name) {
+  try {
+    const file = await (await dir.getFileHandle(name)).getFile();
+    return { lastModified: file.lastModified || 0, size: file.size || 0 };
+  } catch { return { lastModified: 0, size: 0 }; }
+}
+const sameStat = (a, b) => Boolean(a && b) && a.lastModified === b.lastModified && a.size === b.size;
+async function markSeen(storage, pageId, stat, time) {
+  const latest = (await storage.get(SEEN_KEY))[SEEN_KEY] || {};
+  await storage.set({ [SEEN_KEY]: { ...latest, [pageId]: { lastModified: stat.lastModified || 0, size: stat.size || 0, time: time || 0 } } });
+}
+async function mapFile(storage, pageId, name) {
+  const latest = (await storage.get(FILES_KEY))[FILES_KEY] || {};
+  await storage.set({ [FILES_KEY]: { ...latest, [pageId]: name } });
+}
+
+async function* topLevel(dir) {
+  if (typeof dir.entries === 'function') {
+    for await (const entry of dir.entries()) yield entry;
+  } else if (dir.entries instanceof Map) {
+    for (const entry of dir.entries) yield entry;
+  }
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif)$/i;
+function mimeFor(name) {
+  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
+  return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }[ext] || 'image/png';
+}
+async function blobDataUrl(file, name) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 8192) binary += String.fromCharCode(...bytes.slice(at, at + 8192));
+  const base64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(binary, 'binary').toString('base64');
+  return `data:${file.type || mimeFor(name)};base64,${base64}`;
+}
+async function readRelativeFile(dir, value) {
+  const clean = decodeURIComponent(String(value || '').split(/[?#]/)[0]);
+  if (!clean || clean.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(clean) || !IMAGE_FILE.test(clean)) return null;
+  const parts = [];
+  for (const part of clean.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  if (!parts.length) return null;
+  try {
+    let place = dir;
+    for (const part of parts.slice(0, -1)) place = await place.getDirectoryHandle(part);
+    const handle = await place.getFileHandle(parts.at(-1));
+    const file = await handle.getFile();
+    if ((file.size || 0) > Model.LIMITS.image) return null;
+    return await blobDataUrl(file, parts.at(-1));
+  } catch { return null; }
+}
+async function resolveFolderImages(dir, text) {
+  let out = String(text);
+  for (const [whole, alt, src] of [...out.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]) {
+    if (/^(data:|https?:)/i.test(src)) continue;
+    const data = await readRelativeFile(dir, src);
+    if (data) out = out.replace(whole, `![${alt}](${data})`);
+  }
+  return out;
+}
+
+function fallbackTitle(name) { return name.replace(/\.md$/i, '').trim() || 'Untitled'; }
+async function pageFromMarkdown(storage, runtime, text, fallback, titleOverride = '') {
+  const parsed = Md.fromMarkdown(text, { title: fallback });
+  if (titleOverride) parsed.title = titleOverride.slice(0, Model.LIMITS.title);
+  const made = await Store.createPage(runtime, storage, 'blank', { title: parsed.title });
+  if (parsed.blocks.length) {
+    const changed = await Store.mutate(storage, made.doc.id, current => ({ ...current, emoji: parsed.emoji, blocks: parsed.blocks }));
+    return { ...made, doc: changed || made.doc };
+  }
+  return made;
+}
+
+// Reads the top-level Markdown files in the notes folder. A new file becomes a Page; an outside
+// edit to a file Atlas already knows updates an unchanged Page, or becomes a "(from folder)"
+// copy when both sides changed. Nothing here ever deletes a Page.
+export function scanFolder(dir, storage, { runtime = globalThis.chrome?.runtime || { id: 'atlas-pages' }, now = Date.now() } = {}) {
+  return folderTurn(() => scanNow(dir, storage, runtime, now));
+}
+
+async function scanNow(dir, storage, runtime, now) {
+  const got = await storage.get([FILES_KEY, SEEN_KEY]);
+  const files = { ...(got[FILES_KEY] || {}) };
+  const seen = { ...(got[SEEN_KEY] || {}) };
+  const byName = new Map(Object.entries(files).map(([pageId, name]) => [name.toLowerCase(), pageId]));
+  const result = { added: 0, updated: 0, conflicts: 0, unchanged: 0 };
+  for await (const [name, handle] of topLevel(dir)) {
+    if (handle.kind !== 'file' || !/\.md$/i.test(name) || name.startsWith('.')) continue;
+    const file = await (typeof handle.getFile === 'function' ? handle : await dir.getFileHandle(name)).getFile();
+    const stat = { lastModified: file.lastModified || 0, size: file.size || 0 };
+    const pageId = byName.get(name.toLowerCase());
+    if (!pageId) {
+      const text = await resolveFolderImages(dir, await file.text());
+      const made = await pageFromMarkdown(storage, runtime, text, fallbackTitle(name));
+      await mapFile(storage, made.doc.id, name);
+      await markSeen(storage, made.doc.id, stat, made.doc.updatedAt || now);
+      files[made.doc.id] = name;
+      byName.set(name.toLowerCase(), made.doc.id);
+      result.added += 1;
+      continue;
+    }
+
+    const before = seen[pageId];
+    if (!before) {
+      // Files mapped before this reader existed are treated as Atlas's own baseline, so the first
+      // scan after the feature ships does not reimport every note.
+      await markSeen(storage, pageId, stat, now);
+      result.unchanged += 1;
+      continue;
+    }
+    if (sameStat(before, stat)) { result.unchanged += 1; continue; }
+    const doc = await Store.read(storage, pageId);
+    if (!doc) { result.unchanged += 1; continue; }
+    const text = await resolveFolderImages(dir, await file.text());
+    const parsed = Md.fromMarkdown(text, { title: fallbackTitle(name) });
+    const pageChanged = (doc.updatedAt || 0) > (before.time || 0);
+    if (!pageChanged) {
+      const changed = await Store.mutate(storage, pageId, current => ({ ...current, title: parsed.title, emoji: parsed.emoji, blocks: parsed.blocks }));
+      await markSeen(storage, pageId, stat, changed?.updatedAt || now);
+      result.updated += 1;
+    } else {
+      await pageFromMarkdown(storage, runtime, text, `${fallbackTitle(name)} (from folder)`, `${parsed.title} (from folder)`);
+      await markSeen(storage, pageId, stat, doc.updatedAt || now);
+      result.conflicts += 1;
+    }
+  }
+  return result;
+}
+
+// Rate-limited folder scan for extension pages and sidebar frames. The timestamp makes all
+// windows share one scan per 30 seconds; the lock keeps frames that wake together from scanning
+// at the same time. It never prompts: a folder that needs Reconnect is left alone.
+export async function scanSavedFolder(storage, { now = Date.now() } = {}) {
+  const handle = await savedFolder().catch(() => null);
+  if (!handle || await permission(handle) !== 'granted') return null;
+  const run = async () => {
+    const got = await storage.get(SCAN_KEY);
+    if (now - (got[SCAN_KEY] || 0) < SCAN_MS) return null;
+    await storage.set({ [SCAN_KEY]: now });
+    return scanFolder(handle, storage, { now });
+  };
+  if (globalThis.navigator?.locks?.request) return navigator.locks.request('atlas-folder-scan', run);
+  return run();
 }
 
 // ---- Deleted pages (BLD-70) ----

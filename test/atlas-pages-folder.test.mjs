@@ -15,7 +15,7 @@ function memoryDir(name = 'notes') {
     async getFileHandle(file, { create } = {}) {
       if (!entries.has(file)) { if (!create) throw Object.assign(new Error('missing'), { name: 'NotFoundError' }); entries.set(file, { kind: 'file', data: null, writes: 0 }); }
       const entry = entries.get(file);
-      return { kind: 'file', async getFile() { return new Blob(entry.data || []); }, async createWritable() { const parts = []; return { async write(data) { parts.push(data); }, async close() { entry.data = parts; entry.writes += 1; }, async abort() {} }; } };
+      return { kind: 'file', async getFile() { return Object.assign(new Blob(entry.data || []), { lastModified: entry.lastModified || 0 }); }, async createWritable() { const parts = []; return { async write(data) { parts.push(data); }, async close() { entry.data = parts; entry.writes += 1; entry.lastModified = entry.nextModified ?? Date.now(); }, async abort() {} }; } };
     },
     async getDirectoryHandle(sub, { create } = {}) {
       if (!entries.has(sub)) { if (!create) throw Object.assign(new Error('missing'), { name: 'NotFoundError' }); entries.set(sub, memoryDir(sub)); }
@@ -193,4 +193,85 @@ test('a page restored while the tidy is running keeps its file', async () => {
   assert.equal((await Folder.tidyDeleted(dir, storage, { now: MIN })).moved, 0);
   assert.ok(dir.entries.has('Notes.md'));
   assert.equal(((await get(Folder.FILES_KEY))[Folder.FILES_KEY] || {}).aaa111, 'Notes.md');
+});
+
+// Reading back (2026-12-01): files dropped into the folder become Pages, outside edits update an
+// unchanged Page, edits on both sides make a copy, and nothing in the folder can delete a Page.
+function putFile(dir, name, text, lastModified) {
+  dir.entries.set(name, { kind: 'file', data: [text], writes: 0, lastModified });
+}
+const scanRuntime = { id: 'oecbidblpdbkelkkdkkfmpddmgfjeejo', getURL: path => `chrome-extension://oecbidblpdbkelkkdkkfmpddmgfjeejo/${path}` };
+const scanPage = async (storage, id) => (await storage.get(`atlas.page.${id}`))[`atlas.page.${id}`];
+
+test('a new Markdown file in the folder becomes a Page, and the second scan is a no-op', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  putFile(dir, 'Claude note.md', '# Claude note\n\n## Answer\n- one\n', 1000);
+  const first = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 2000 });
+  assert.deepEqual(first, { added: 1, updated: 0, conflicts: 0, unchanged: 0 });
+  const files = (await storage.get(Folder.FILES_KEY))[Folder.FILES_KEY];
+  const id = Object.keys(files)[0];
+  assert.equal(files[id], 'Claude note.md');
+  const doc = await scanPage(storage, id);
+  assert.equal(doc.title, 'Claude note');
+  assert.deepEqual(doc.blocks.map(block => block.kind), ['heading', 'bullet']);
+  const second = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 3000 });
+  assert.equal(second.added + second.updated + second.conflicts, 0, 'the seen record prevents an import loop');
+});
+
+test('an Atlas-written file that is untouched is left alone', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const doc = { ...page('aaa111', 'Notes', [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas words' }] }]), updatedAt: 900 };
+  await storage.set({ 'atlas.page.aaa111': doc });
+  await Folder.writePage(dir, storage, doc);
+  const result = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 2000 });
+  assert.equal(result.unchanged, 1);
+  assert.equal(result.added + result.updated + result.conflicts, 0);
+});
+
+test('an outside edit replaces an unchanged Page but keeps its id', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const doc = { ...page('aaa111', 'Notes', [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas words' }] }]), updatedAt: 900 };
+  await storage.set({ 'atlas.page.aaa111': doc });
+  await Folder.writePage(dir, storage, doc);
+  putFile(dir, 'Notes.md', '# Notes\n\nedited outside\n', 2000);
+  const result = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 3000 });
+  assert.equal(result.updated, 1);
+  const after = await scanPage(storage, 'aaa111');
+  assert.equal(after.blocks.length, 1);
+  assert.equal(after.blocks[0].runs[0].text, 'edited outside');
+  assert.equal(after.title, 'Notes');
+});
+
+test('when the Page and file both changed, the file version becomes a conflict copy', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const doc = { ...page('aaa111', 'Notes', [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas words' }] }]), createdAt: 800, updatedAt: 900 };
+  await storage.set({ 'atlas.page.aaa111': doc });
+  await Folder.writePage(dir, storage, doc);
+  const Store = await import('../extension/pages/pages-store.js');
+  await Store.mutate(storage, 'aaa111', current => ({ ...current, blocks: [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas edit' }] }] }));
+  putFile(dir, 'Notes.md', '# Notes\n\noutside edit\n', 2000);
+  const result = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 3000 });
+  assert.equal(result.conflicts, 1);
+  const original = await scanPage(storage, 'aaa111');
+  assert.equal(original.blocks[0].runs[0].text, 'Atlas edit', 'the Page is never overwritten');
+  const all = await storage.get(null);
+  const copy = Object.keys(all).filter(key => key.startsWith('atlas.page.') && key !== 'atlas.page.aaa111').map(key => all[key])[0];
+  assert.equal(copy.title, 'Notes (from folder)');
+  assert.equal(copy.blocks[0].runs[0].text, 'outside edit');
+});
+
+test('a file deleted from the folder never deletes its Page', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const doc = { ...page('aaa111', 'Notes'), updatedAt: 900 };
+  await storage.set({ 'atlas.page.aaa111': doc });
+  await Folder.writePage(dir, storage, doc);
+  await dir.removeEntry('Notes.md');
+  const result = await Folder.scanFolder(dir, storage, { runtime: scanRuntime, now: 2000 });
+  assert.equal(result.added + result.updated + result.conflicts, 0);
+  assert.ok(await scanPage(storage, 'aaa111'), 'the Page is still in Atlas');
 });

@@ -8,6 +8,7 @@
 // Width, fold and show/hide live in chrome.storage.local (atlas.sidebar); content.js reads the
 // same value to size the iframe and the page margin.
 import { COLORS, SIDEBAR_KEY, STORAGE_KEY, displayTitle, normalizeSidebar } from '../projects/projects-model.js';
+import * as Folder from '../pages/pages-folder.js';
 
 const $ = sel => document.querySelector(sel);
 const list = $('#list');
@@ -888,5 +889,9 @@ for (const ev of [chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.on
 chrome.tabs.onUpdated.addListener((tabId, change) => { if ('title' in change || 'url' in change || 'groupId' in change) soon(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && dirty) refresh(); });
 setInterval(() => { if (document.visibilityState === 'visible' && !q.value) renderFoot(); }, 30000);
+
+const scanNotesFolder = () => void Folder.scanSavedFolder(chrome.storage.local).catch(() => {});
+scanNotesFolder();
+window.addEventListener('focus', scanNotesFolder);
 
 refresh();
