@@ -162,6 +162,10 @@ test('closing a project keeps what is next, shows it, and Done clears it; keyboa
       await side.focus(`.trow.loose[data-tab="${id}"]`);
       await home.keyboard.press('Tab');
       assert.equal(await side.evaluate(() => document.activeElement.dataset.act), 'remind');
+      // A redraw (here, another tab opening) leaves the keyboard where it was.
+      await side.evaluate(u => chrome.tabs.create({ url: u, active: false }), `${base}/another`);
+      assert.ok(await until(() => side.$$eval('.trow.loose', rows => rows.some(r => r.textContent.includes('another - Site')))));
+      assert.equal(await side.evaluate(() => document.activeElement.dataset.act), 'remind', 'still on the clock after the list redraws');
       await home.keyboard.press('Enter');
       assert.ok(await until(() => side.$('.remmenu')), 'the menu opens');
     });

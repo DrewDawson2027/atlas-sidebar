@@ -61,7 +61,7 @@ function cleanReminder(id, raw) {
   const kind = raw?.kind ?? 'line';
   if (!validId(id) || id !== raw?.id || !['line', 'tab', 'site'].includes(kind)) bad('reminders');
   if (kind === 'line' ? !validId(raw.pageId) || !validId(raw.blockId) : !webUrl(raw.url)) bad('reminders');
-  if (kind === 'site' ? raw.at !== null : !when(raw.at)) bad('reminders');
+  if (kind === 'site' && raw.at === null ? false : !when(raw.at)) bad('reminders');
   const out = { id, ...(raw.kind !== undefined && { kind }), text: text(raw.text, 500), phrase: text(raw.phrase, 80), at: raw.at,
     createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : 0 };
   if (kind === 'line') Object.assign(out, { pageId: raw.pageId, blockId: raw.blockId });
@@ -71,7 +71,9 @@ function cleanReminder(id, raw) {
   for (const key of ['fired', 'due', 'done', 'opened']) if (when(raw[key])) out[key] = raw[key];
   const r = raw.repeat;
   if (object(r) && REPEATS.includes(r.every)) {
-    out.repeat = { every: r.every, n: Number.isInteger(r.n) && r.n > 0 && r.n <= 366 ? r.n : 1 };
+    const n = r.n ?? 1;
+    if (!Number.isInteger(n) || n < 1 || n > 9999) bad('reminders');
+    out.repeat = { every: r.every, n };
     for (const [key, max] of [['weekday', 6], ['monthday', 31], ['hour', 23], ['minute', 59]]) if (Number.isInteger(r[key]) && r[key] >= 0 && r[key] <= max) out.repeat[key] = r[key];
     if (when(r.anchor)) out.repeat.anchor = r.anchor;
   }

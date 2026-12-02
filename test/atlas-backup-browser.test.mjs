@@ -79,6 +79,9 @@ test('Backup: lose everything, go back to a saved copy, then to a downloaded fil
     await lose(['atlas.projects']);
     await (await page.$('#file')).uploadFile(path.join(dir, file));
     await page.waitForSelector('#file-row [data-a="yes"]');
+    // Asking about a saved copy and cancelling leaves the file's own question alone.
+    await page.$eval('#copies [data-a="ask"]', b => b.click());
+    await page.$eval('#copies [data-a="cancel"]', b => b.click());
     await page.$eval('#file-row [data-a="yes"]', b => b.click());
     assert.ok(await until(() => page.$eval('#saved', el => /back to the backup/.test(el.textContent))), await page.$eval('#saved', el => el.textContent));
     assert.equal((await all(seed))['atlas.projects'].projects[ids.project].title, 'Trip');

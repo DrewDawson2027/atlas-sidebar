@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Atlas",
   "short_name": "Atlas",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Projects and notes in a sidebar on every website. Notes open beside the page and stay on your computer.",
   "minimum_chrome_version": "120",
   "icons": {

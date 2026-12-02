@@ -403,12 +403,26 @@ function renderList() {
   if (list.dataset.drawn === 'list' && drawnList === html) return;
   const old = list.querySelector('input[data-edit]');
   const kept = old && document.activeElement === old ? { kind: old.dataset.edit, value: old.value, start: old.selectionStart, end: old.selectionEnd } : null;
+  const same = kept ? '' : focusedRow();
   list.innerHTML = html;
   list.dataset.drawn = 'list';
   drawnList = html;
+  if (same) {
+    const el = list.querySelector(same);
+    // A row's buttons show once the row has the keyboard, and a hidden one can't take it.
+    el?.closest('[tabindex]')?.focus({ preventScroll: true });
+    el?.focus({ preventScroll: true });
+  }
   focusEditor(kept);
 }
 let drawnList = '';
+// A redraw keeps the keyboard where it was: the same row or button, found again by what it does and to what.
+function focusedRow() {
+  const el = document.activeElement;
+  if (!el?.dataset?.act || !list.contains(el)) return '';
+  return el.tagName.toLowerCase() + ['act', 'tab', 'id', 'page'].filter(k => el.dataset[k] !== undefined)
+    .map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('');
+}
 
 // Layout C (Drew, 2026-12-01): tiles for pinned tabs, then Projects, Pages and Tabs, each section with its
 // own "New" row first. A project shows only what it holds; adding to it is a drag or its menu, so no

@@ -98,8 +98,9 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       // Drew, 2026-12-02: pinning and unpinning is in the sidebar too. A row has Pin, its tile has Unpin.
       const mailId = await mailFrame.evaluate(async () => (await chrome.tabs.getCurrent()).id);
       const isPinned = () => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).pinned, mailId);
-      // By keyboard: focus the row, Tab to Pin, Enter. Enter on the button pins and is not the row's own.
+      // By keyboard: focus the row, Tab past its clock to Pin, Enter. Enter on the button pins and is not the row's own.
       await mailFrame.focus(`.trow.loose[data-tab="${mailId}"]`);
+      await mail.keyboard.press('Tab');
       await mail.keyboard.press('Tab');
       assert.equal(await mailFrame.evaluate(() => document.activeElement.dataset.act), 'pin', 'Tab reaches Pin');
       await mail.keyboard.press('Enter');

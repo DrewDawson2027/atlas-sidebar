@@ -11,7 +11,8 @@ const $ = sel => document.querySelector(sel);
 const WHY = { daily: 'Saved by itself', update: 'Before an Atlas update', 'before-restore': 'Before you restored', manual: 'Saved by you' };
 let timer = 0;
 let copies = [];
-let asking = null; // the saved copy, or the read file, waiting for a yes
+let asking = null; // the saved copy waiting for a yes
+let picked = null; // the read file waiting for a yes
 
 function saved(text, err = false) {
   const el = $('#saved');
@@ -40,7 +41,7 @@ async function load() {
   const { state, lastSavedAt, lastError } = got.backup;
   const handle = state === 'off' ? null : await Backup.savedFolder().catch(() => null);
   const name = handle ? `“${handle.name}”` : '';
-  $('#folder-desc').textContent = state === 'off' ? 'Off. Pick a folder and Atlas keeps a backup file in it, so your notes outlive Chrome.'
+  $('#folder-desc').textContent = state === 'off' ? 'Off. Pick a folder and Atlas keeps backup files in it, so your notes outlive Chrome.'
     : state === 'paused' ? `Paused. Chrome needs your OK to use ${name} again.`
       : `On. ${lastError ? `The last save to ${name} did not work: ${lastError}` : lastSavedAt ? `Saved to ${name} ${when(lastSavedAt)}.` : `The first file goes to ${name} within the hour.`}`;
   $('#folder-pick').textContent = state === 'off' ? 'Choose folder' : state === 'paused' ? 'Reconnect' : 'Change folder';
@@ -116,7 +117,7 @@ $('#file').addEventListener('change', async () => {
   try {
     if (file.size > 500_000_000) throw new Error('This backup is larger than 500 MB.');
     const parsed = Backup.parseBackup(await file.text());
-    asking = { parsed };
+    picked = parsed;
     fileRow.innerHTML = confirmRow(`the backup from ${when(parsed.at)}`);
     fileRow.querySelector('[data-a="yes"]').focus();
     if (parsed.skipped) saved(`${plural(parsed.skipped, 'item')} in this file could not be read and will be left out.`, true);
@@ -125,11 +126,12 @@ $('#file').addEventListener('change', async () => {
 fileRow.addEventListener('click', event => {
   const b = event.target.closest('button[data-a]');
   if (!b) return;
-  const home = () => { asking = null; fileRow.replaceChildren(...fileRowHome); };
+  const home = () => { picked = null; fileRow.replaceChildren(...fileRowHome); };
   if (b.dataset.a === 'cancel') { home(); $('#file-pick').focus(); saved(''); return; }
-  const { parsed } = asking;
+  const parsed = picked;
   void busy(b, async () => {
-    const snapshots = createSnapshots({ api: chrome, projects: createProjectsService({ api: chrome }), onRestored: () => rearm(chrome) });
+    const snapshots = createSnapshots({ api: chrome, projects: createProjectsService({ api: chrome }), onRestored: () => rearm(chrome),
+      onJournal: () => void send('atlas.safety.watch').catch(() => {}) });
     await Backup.restoreBackup(parsed, { mode: 'replace', snapshots });
     home();
     await load();

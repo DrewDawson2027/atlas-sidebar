@@ -22,8 +22,8 @@ export function initSafety({ api = globalThis.chrome, projects = createProjectsS
   const trashTurn = task => projects.withLock(() => Pages.withPageLock(task));
   let upgrade = null;
   const beforeUpgrade = () => upgrade || Promise.resolve();
-  const ready = snapshots.recover();
-  void ready.catch(report);
+  // A recovery that fails is reported and tried again before the next copy; it never blocks lists, trash or the folder.
+  const ready = snapshots.recover().catch(report);
 
   async function ensureAlarm() {
     if (api.alarms && !await api.alarms.get(ALARM)) await api.alarms.create(ALARM, { periodInMinutes: 60 });
@@ -87,6 +87,8 @@ export function initSafety({ api = globalThis.chrome, projects = createProjectsS
     'atlas.safety.list': async () => ({ snapshots: await snapshots.list(), backup: await Backup.status(options) }),
     'atlas.safety.snapshot': async () => ({ snapshot: await snapshots.take('manual') }),
     'atlas.safety.restore': async ({ id }) => snapshots.restore(id),
+    // A Settings page is restoring a file. This waits its turn behind that restore, and finishes the job if the page closed.
+    'atlas.safety.watch': async () => { await snapshots.recover(); return {}; },
     'atlas.safety.backupNow': async () => {
       const result = await saveFolder(true);
       if (result.skipped) throw new Error('Choose a backup folder first.');

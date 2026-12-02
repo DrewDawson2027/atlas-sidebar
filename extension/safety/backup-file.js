@@ -22,6 +22,10 @@ export async function buildBackup({ api = globalThis.chrome, projects, now = Dat
 }
 
 class NewerBackup extends Error {}
+const hasContent = data => Object.keys(data).some(key => key.startsWith('atlas.page.'))
+  || Object.keys(data['atlas.projects']?.projects || {}).length > 0;
+// One slot per weekday, so a week of older files is there without ever listing or deleting anything in the folder.
+const slotName = at => `atlas-backup.${['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][new Date(at).getDay()]}.json`;
 
 function parseRecord(value) {
   if (!object(value) || value.app !== 'atlas') throw new Error('This is not an Atlas backup.');
@@ -47,7 +51,7 @@ export function restoreBackup(parsed, { mode, snapshots, ...options } = {}) {
   if (mode !== 'replace') throw new Error('Choose to replace Atlas data with this backup.');
   const { data } = parseRecord(parsed);
   // Replacing everything with nothing is never what someone picking a backup wants.
-  if (!Object.keys(data).some(key => key.startsWith('atlas.page.')) && !Object.keys(data['atlas.projects']?.projects || {}).length) {
+  if (!hasContent(data)) {
     throw new Error('This backup has no projects or Pages in it, so nothing was changed.');
   }
   return (snapshots || createSnapshots(options)).restoreData(data);
@@ -147,10 +151,19 @@ export function writeToFolder(handle, { api = globalThis.chrome, projects, now =
       if (old !== null) {
         // A broken primary (including an empty file left by first save) must not rotate
         // over the last good .prev. Atlas only writes these reserved backup filenames.
-        let good = true;
-        try { parseBackup(old); } catch (error) {
+        let good = null;
+        try { good = parseBackup(old); } catch (error) {
           if (error instanceof NewerBackup) throw error;
-          good = false;
+        }
+        if (good && hasContent(good.data)) {
+          // A new computer, or lost storage: the file here is the only copy left, so an empty Atlas never replaces it.
+          if (!hasContent(backup.data)) throw new Error('Atlas is empty right now, so the backup already in this folder was kept. Use Restore from a file to bring it back.');
+          // The first save into this folder keeps what was there under its own name, for good.
+          const keep = prior?.lastSavedAt ? slotName(good.at) : `atlas-backup.kept-${good.at}.json`;
+          if (!prior?.lastSavedAt || slotName(good.at) !== slotName(now()) || now() - good.at > 6 * 86400000) {
+            await writeFile(handle, keep, old);
+            await verifyFile(handle, keep, old);
+          }
         }
         if (good) {
           await writeFile(handle, PREV, old);

@@ -4,7 +4,10 @@ Atlas is a Chrome extension that puts your projects, open tabs and notes in a si
 
 - **Projects** are Chrome tab groups. Make one from the site you are on, add tabs to it, close it, and open it again later with the same tabs.
 - **Pages** are notes that open beside the website instead of in a new tab. The same Page stays open as you move from site to site, so you can keep writing while you read.
-- **Reminders and recall.** Write "before Friday" and Atlas offers a reminder. Come back to a site you wrote about, and the sidebar shows the line you wrote.
+- **Reminders.** The clock on any tab closes it and brings it back when you said, behind what you are doing. A reminder can also wait for your next visit to a site. Due ones stay in the sidebar until you press Done or Snooze.
+- **Where you left off.** Closing a project asks what is next, and shows your answer when you open it again.
+- **Backup and Recently removed.** Atlas saves a copy every day and before updates, can keep a backup file in a folder you pick, and keeps removed projects and Pages for 30 days.
+- **Recall.** Write "before Friday" in a Page and Atlas offers a reminder. Come back to a site you wrote about, and the sidebar shows the line you wrote.
 - **Search inside Pages.** Search finds the words you wrote, not just Page titles, and opens the Page at that line.
 - **Open tabs.** Tabs in no project are listed under the projects, and New tab opens Chrome's own new tab at the end of the window.
 - **Stays out of the way.** The sidebar folds to a 52px strip and pushes the site over instead of covering it. Hide turns it off on every site, and a small Show Atlas button in the bottom-left corner brings it back.

@@ -253,13 +253,7 @@ export function createProjectsService({
     return run;
   }
 
-  function openOne(id, sender, options) {
-    // Hold the lock from the model read through binding the group. A restore (or remove)
-    // must not run in between and leave newly created tabs bound to a missing project.
-    return withLock(() => openLocked(id, sender, options));
-  }
-
-  async function openLocked(id, sender, { focus = true } = {}) {
+  async function openOne(id, sender, { focus = true } = {}) {
     const model = await readModel();
     const project = M.get(model, id) || refuse('That project is gone.');
     const live = await readLive();
@@ -283,9 +277,19 @@ export function createProjectsService({
       for (const [index, tab] of urls.entries()) {
         made.push(await api.tabs.create({ windowId, url: tab.url, active: focus && index === 0, pinned: false }));
       }
-      const groupId = await api.tabs.group({ tabIds: made.map(t => t.id), createProperties: { windowId } });
-      await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(groupId)]: id } }));
-      await api.tabGroups.update(groupId, { title: M.displayTitle(project), color: project.color, collapsed: false });
+      // Tabs are made without the lock, so a big project never holds up the rest of Atlas. Grouping, naming and
+      // mapping happen under it, and only if a restore or remove has not taken the project away meanwhile.
+      const groupId = await withLock(async () => {
+        const current = M.get(await readModel(), id);
+        if (!current) {
+          await api.tabs.remove(made.map(t => t.id)).catch(() => {});
+          refuse('That project is gone.');
+        }
+        const gid = await api.tabs.group({ tabIds: made.map(t => t.id), createProperties: { windowId } });
+        await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(gid)]: id } }));
+        await api.tabGroups.update(gid, { title: M.displayTitle(current), color: current.color, collapsed: false });
+        return gid;
+      });
       if (focus) await api.windows.update(windowId, { focused: true }).catch(() => {});
       return { groupId, opened: true };
     });
@@ -450,7 +454,13 @@ export function createProjectsService({
         // attempt uses the same trash row even though Chrome no longer has the group.
         if (openTabs.length) {
           if (!same(synced.model, before)) await local.set({ [M.STORAGE_KEY]: synced.model });
-          await api.tabs.ungroup(openTabs.map(tab => tab.id));
+          // Chrome refuses while a tab is being dragged, or if one just closed. Try what is left once more, then go on:
+          // the project is already in Recently removed, and its tabs stay open either way.
+          await api.tabs.ungroup(openTabs.map(tab => tab.id)).catch(async () => {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            const left = (await api.tabs.query({})).filter(tab => groupIds.includes(String(tab.groupId)));
+            if (left.length) await api.tabs.ungroup(left.map(tab => tab.id));
+          }).catch(() => {});
         }
         await local.set({ [M.STORAGE_KEY]: M.remove(synced.model, id) });
         if (!same(live, synced.live) || groupIds.length) {
@@ -770,10 +780,11 @@ export function initProjectsBackground({ api = globalThis.chrome, projects, sett
   api.runtime.onInstalled.addListener(details => (async () => {
     await beforeStart?.();
     if (details?.reason === 'update') await beforeUpgrade?.();
-    await service.syncNow();
-    await injectIntoOpenTabs(api).catch(() => {});
+    await service.syncNow().catch(() => {});
+    // A tab that is still loading can hold its injection open, so nothing waits for it.
+    void injectIntoOpenTabs(api).catch(() => {});
     // A --load-extension browser reports install on each start, never onStartup.
-    if (details?.reason === 'install' && (await service.readModel()).order.length) await service.startupRestore({ settle });
+    if (details?.reason === 'install' && (await service.readModel().catch(() => null))?.order.length) await service.startupRestore({ settle }).catch(() => {});
     if (details?.reason === 'update') {
       await narrowOldDefaults(api.storage.local).catch(() => {});
       await retireOldNewTab(api).catch(() => {});

@@ -442,3 +442,20 @@ test('a repeat in the LA spring gap recovers its wall time after it fires', asyn
     await R.done(record.id, f.api);
   }
 });
+
+test('clicking the popup of a tab reminder goes to the tab Atlas opened, or opens it again', async t => {
+  const f = fixture(t);
+  await f.seed(tab('one', NOON + HOUR));
+  R.initRemindersBackground(f.api);
+  f.advance(NOON + HOUR);
+  await f.wake('one');
+  const mine = () => [...f.api.model.tabs.values()].filter(x => x.url === URL);
+  assert.equal(mine().length, 1, 'opened behind');
+  assert.equal(mine()[0].active, false);
+  await f.api.notifications.onClicked.dispatch(R.ALARM_PREFIX + 'one');
+  assert.equal(mine().length, 1, 'no second copy');
+  assert.equal(mine()[0].active, true, 'it comes forward');
+  f.api.model.tabs.delete(mine()[0].id);
+  await f.api.notifications.onClicked.dispatch(R.ALARM_PREFIX + 'one');
+  assert.equal(mine().length, 1, 'closed since: opened again');
+});

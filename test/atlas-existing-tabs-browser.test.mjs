@@ -80,7 +80,7 @@ test('the toolbar button injects a missing sidebar and always shows it', { skip,
     fs.cpSync(extension, fixture, { recursive: true });
     const servicePath = path.join(fixture, 'projects/projects-service.js');
     const service = fs.readFileSync(servicePath, 'utf8');
-    const call = 'void injectIntoOpenTabs().catch(() => {});';
+    const call = 'void injectIntoOpenTabs(api).catch(() => {});';
     assert.ok(service.includes(call), 'the fixture can turn off install-time injection');
     fs.writeFileSync(servicePath, service.replace(call, 'void 0;'));
 
@@ -141,7 +141,7 @@ test('updating Atlas replaces the orphaned sidebar in an existing tab with one w
     fs.cpSync(extension, headPath, { recursive: true });
     const newManifest = JSON.parse(fs.readFileSync(path.join(headPath, 'manifest.json'), 'utf8'));
     newManifest.key = key;
-    newManifest.version = '0.4.2';
+    newManifest.version = '9.9.9';
     fs.writeFileSync(path.join(headPath, 'manifest.json'), JSON.stringify(newManifest, null, 2));
 
     await withoutExtension(async ({ browser }) => {
@@ -157,7 +157,7 @@ test('updating Atlas replaces the orphaned sidebar in an existing tab with one w
 
       fs.cpSync(headPath, updatePath, { recursive: true });
       await browser.installExtension(updatePath);
-      await until(async () => await extensionVersion(browser, id) === '0.4.2');
+      await until(async () => await extensionVersion(browser, id) === '9.9.9');
       state = await until(async () => {
         const now = await sidebarState(page);
         return now.sidebars === 1 && now.retired === 1 && now.margin === '52px' ? now : false;

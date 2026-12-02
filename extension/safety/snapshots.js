@@ -16,7 +16,8 @@ const JOURNAL = 'restore';
 const RETAIN = { daily: 7, update: 3, 'before-restore': 3, manual: 3 };
 const dayOf = at => new Date(at).toDateString();
 const sha = /^[0-9a-f]{64}$/;
-const corrupt = () => new Error('This saved copy is damaged or incomplete.');
+const damaged = message => Object.assign(new Error(message), { damaged: true });
+const corrupt = () => damaged('This saved copy is damaged or incomplete.');
 const encoder = new TextEncoder();
 
 async function hash(text) {
@@ -39,6 +40,7 @@ export function createSnapshots({
   indexedDB = globalThis.indexedDB,
   now = () => Date.now(),
   onRestored,
+  onJournal,
 } = {}) {
   const storage = api?.storage?.local;
   const session = api?.storage?.session || storage;
@@ -80,7 +82,7 @@ export function createSnapshots({
 
   async function readSaved(id) {
     const row = validId(id) && await get(MANIFESTS, id);
-    if (!row?.ready || row.manifest?.id !== id) throw new Error('That saved copy is gone.');
+    if (!row?.ready || row.manifest?.id !== id) throw damaged('That saved copy is gone.');
     return { manifest: row.manifest, data: await readManifest(row.manifest) };
   }
 
@@ -173,6 +175,19 @@ export function createSnapshots({
   async function recoverLocked() {
     const journal = await get(META, JOURNAL);
     if (!journal) return false;
+    let data;
+    try { ({ data } = await readSaved(journal.id)); } catch (error) {
+      if (!error?.damaged) throw error;
+      // The copy to go back to can't be read. Leave what is live as it is, and never let this block other copies.
+      await put(META, `${JOURNAL}-unreadable`, journal);
+      await del(META, JOURNAL);
+      return false;
+    }
+    // Someone may have kept working since the restore stopped. Those edits get their own copy first.
+    const current = await readLiveData(storage);
+    const rows = await saved();
+    const newest = rows[0] && await readManifest(rows[0].manifest).catch(() => null);
+    if (!same(current, data) && !same(current, newest)) await save(current, 'before-restore', now(), rows);
     await rollback(journal);
     return true;
   }
@@ -224,6 +239,7 @@ export function createSnapshots({
           await del(META, JOURNAL);
           throw new Error('Could not verify the restore safety copy.');
         }
+        onJournal?.();
         try {
           await apply(data);
           if (projects) await projects.syncLocked({ beforeRestore: Projects.normalize(current[Projects.STORAGE_KEY]) });

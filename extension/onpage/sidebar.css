@@ -235,6 +235,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 /* A narrow list keeps the clock and drops its words, so Settings and Hide never wrap. */
 .barbtn { white-space: nowrap; }
 @media (max-width: 268px) { #remind span { display: none; } }
+@media (max-width: 219px) { .barbtn { gap: 5px; padding: 0 5px; } }
 .barbtn:hover { background: var(--hover); color: var(--text); }
 
 /* Folded strip */

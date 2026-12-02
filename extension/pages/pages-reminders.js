@@ -383,7 +383,12 @@ async function openReminder(api, id) {
     if (page[PAGE_PREFIX + record.pageId]) await api.tabs.create({ url: api.runtime.getURL(`pages/page.html?id=${encodeURIComponent(record.pageId)}`) });
   } else if (kindOf(record) === 'tab') {
     const url = webUrl(record.url);
-    if (url && record.opened == null) await api.tabs.create({ url: url.href });
+    if (!url) return;
+    // Atlas may have opened it behind you already: go to that tab, or open it again if it was closed.
+    const there = record.opened == null ? null : (await api.tabs.query({})).find(tab => (tab.url || tab.pendingUrl) === url.href);
+    if (!there) { await api.tabs.create({ url: url.href }); return; }
+    await api.tabs.update(there.id, { active: true });
+    await api.windows?.update(there.windowId, { focused: true }).catch(() => {});
   }
 }
 

@@ -647,3 +647,149 @@ test('a folder backup does not overwrite a backup made by a newer Atlas', async 
   await assert.rejects(Backup.writeToFolder(dir, { api, projects }), /newer/);
   assert.equal(dir.files.get(currentName), newer);
 });
+
+// ---- Found by the 2026-12-02 review of 0.5.0 -------------------------------------------
+
+test('an empty Atlas never replaces a backup in the folder, and the first save keeps what was there', async () => {
+  const good = setup();
+  await Pages.create(good.storage, blank('notes'));
+  const dir = fakeFolder({});
+  await Backup.writeToFolder(dir, { api: good.api, projects: good.projects, indexedDB: good.indexedDB, now: good.now });
+  const kept = dir.files.get(currentName);
+
+  // A new computer: Atlas is empty and the same folder is picked. Every later hour says no as well.
+  const fresh = setup();
+  const deps = { api: fresh.api, projects: fresh.projects, indexedDB: fresh.indexedDB, now: () => good.now() + day };
+  await Backup.pickFolder({ showDirectoryPicker: async () => dir }, deps);
+  for (let i = 0; i < 3; i += 1) await assert.rejects(Backup.writeToFolder(dir, deps), /Atlas is empty right now/);
+  assert.equal(dir.files.get(currentName), kept);
+  assert.match((await Backup.status(deps)).lastError, /was kept/);
+
+  // Once there is something to save it saves, and the file that was there first stays under its own name.
+  await Pages.create(fresh.storage, blank('new'));
+  await Backup.writeToFolder(dir, deps);
+  await Backup.writeToFolder(dir, deps);
+  await Backup.writeToFolder(dir, deps);
+  assert.equal(dir.files.get(`atlas-backup.kept-${good.now()}.json`), kept, 'hourly saves never roll it away');
+});
+
+test('the backup folder keeps one older file for each day of the week', async () => {
+  const s = setup();
+  const dir = fakeFolder({});
+  const deps = { api: s.api, projects: s.projects, indexedDB: s.indexedDB, now: s.now };
+  await Pages.create(s.storage, blank('monday'));
+  await Backup.writeToFolder(dir, deps);
+  const first = dir.files.get(currentName);
+  s.advance(day);
+  await Backup.writeToFolder(dir, deps);
+  await Backup.writeToFolder(dir, deps);
+  assert.equal(dir.files.get('atlas-backup.monday.json'), first);
+});
+
+test('edits made after a restore stopped half way are saved before it is rolled back', async () => {
+  const { api, storage, snapshots, indexedDB, now } = setup();
+  await Pages.create(storage, blank('target'));
+  const target = await snapshots.take('manual');
+  await storage.remove('atlas.page.target');
+  await Pages.create(storage, blank('current'));
+  const set = storage.set;
+  const remove = storage.remove;
+  storage.set = async values => { await set(values); throw Error('page closed'); };
+  storage.remove = async () => { throw Error('page closed'); };
+  await assert.rejects(snapshots.restore(target.id));
+  storage.set = set;
+  storage.remove = remove;
+  await Pages.create(storage, blank('typed-later'));
+  const restarted = createSnapshots({ api, indexedDB, now });
+  await restarted.recover();
+  assert.equal((await storage.get('atlas.page.typed-later'))['atlas.page.typed-later'], undefined);
+  const copies = await Promise.all((await restarted.list()).map(row => restarted.read(row.id)));
+  assert.ok(copies.some(copy => copy.data['atlas.page.typed-later']), 'and the later Page is in a saved copy');
+});
+
+test('a restore record that cannot be read never blocks copies, lists or Recently removed', async () => {
+  const { api, storage, projects, snapshots, indexedDB, now } = setup();
+  await Pages.create(storage, blank('target'));
+  const target = await snapshots.take('manual');
+  await Pages.create(storage, blank('current'));
+  const set = storage.set;
+  const remove = storage.remove;
+  storage.remove = async () => { throw Error('stopped'); };
+  storage.set = async () => { throw Error('stopped'); };
+  await assert.rejects(snapshots.restore(target.id));
+  storage.set = set;
+  storage.remove = remove;
+  const before = (await snapshots.list()).find(row => row.reason === 'before-restore');
+  for (const digest of Object.values(before.items)) indexedDB.databases.get('atlas-safety').get('blobs').delete(digest);
+  const live = await liveBytes(storage);
+  initSafety({ api, projects, indexedDB, now });
+  assert.equal((await message(api, { type: 'atlas.safety.list' })).ok, true);
+  assert.equal((await message(api, { type: 'atlas.trash.list' })).ok, true);
+  assert.equal((await message(api, { type: 'atlas.safety.snapshot' })).ok, true);
+  assert.equal(await liveBytes(storage), live, 'and what is live is left alone');
+});
+
+test('a restored reminder keeps its exact repeat, and a snoozed site reminder comes back', async () => {
+  const { storage, snapshots } = setup();
+  await Pages.create(storage, blank('notes'));
+  const at = new Date(2027, 0, 1, 9).getTime();
+  const rows = {
+    r1: { id: 'r1', pageId: 'notes', blockId: 'b', text: 'x', phrase: 'every 400 days', at, createdAt: 1, repeat: { every: 'day', n: 400 } },
+    r2: { id: 'r2', kind: 'site', url: 'https://a.test/', scope: 'site', text: 'y', at, createdAt: 1 }
+  };
+  await storage.set({ 'atlas.reminders': rows });
+  const file = await Backup.buildBackup({ api: { ...setup().api, storage: { local: storage } } });
+  const parsed = Backup.parseBackup(JSON.stringify(file));
+  assert.equal(parsed.skipped, 0);
+  await storage.remove('atlas.reminders');
+  await snapshots.restoreData(parsed.data);
+  const back = (await storage.get('atlas.reminders'))['atlas.reminders'];
+  assert.equal(back.r1.repeat.n, 400);
+  assert.equal(back.r2.at, at);
+});
+
+test('removing a project finishes when Chrome will not ungroup a tab', async () => {
+  const { api, storage, projects } = setup({ open: true });
+  projects.listen();
+  await projects.syncNow();
+  const [id] = (await projects.readModel()).order;
+  api.tabs.ungroup = async () => { throw Error('Tabs cannot be edited right now'); };
+  assert.equal((await message(api, { type: 'atlas.projects.remove', id })).ok, true);
+  assert.equal((await projects.readModel()).projects[id], undefined, 'it is gone from the sidebar');
+  assert.equal((await Trash.list(storage)).length, 1, 'and in Recently removed once');
+});
+
+test('opening a big project leaves the rest of Atlas free, and a project removed meanwhile closes its new tabs', async () => {
+  const { api, storage, projects } = setup();
+  api.seed([{ focused: true, tabs: [{ url: 'https://x.test/', active: true }] }]);
+  projects.listen();
+  const model = M.update(project(project(M.emptyModel(), 'p_big'), 'p_other'), 'p_big', { tabs: [{ url: 'https://1.test/' }, { url: 'https://2.test/' }] }, { now: 1 });
+  await storage.set({ [M.STORAGE_KEY]: model });
+  const create = api.tabs.create.bind(api.tabs);
+  let free;
+  const held = new Promise(resolve => { free = resolve; });
+  api.tabs.create = async info => { await held; return create(info); };
+  const before = api.model.tabs.size;
+  const opening = message(api, { type: 'atlas.projects.open', id: 'p_big' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await message(api, { type: 'atlas.projects.update', id: 'p_other', title: 'Renamed' })).ok, true, 'another action goes through while tabs are being made');
+  await storage.set({ [M.STORAGE_KEY]: M.remove(await projects.readModel(), 'p_big') });
+  free();
+  assert.match((await opening).error.message, /gone/);
+  assert.equal(api.model.tabs.size, before, 'no stray tabs are left');
+});
+
+test('after an update, a tab that never finishes loading or a failed sync does not stop the other steps', async () => {
+  const { api, storage, projects } = setup();
+  api.seed([{ focused: true, tabs: [{ url: 'https://x.test/', active: true }] }]);
+  api.scripting = { executeScript: () => new Promise(() => {}) };
+  await storage.set({ 'atlas.sidebar': { shown: true, width: 320 } });
+  const calls = [];
+  const service = { ...projects, listen() {}, syncNow: async () => { calls.push('sync'); throw Error('once'); }, startupRestore: async () => calls.push('restore') };
+  const fresh = await import('../extension/projects/projects-service.js?steps');
+  fresh.initProjectsBackground({ api, projects: service, beforeUpgrade: async () => { calls.push('copy'); } });
+  await storage.set({ [M.STORAGE_KEY]: project(M.emptyModel(), 'p_a') });
+  service.readModel = projects.readModel;
+  await Promise.all(api.runtime.onInstalled.listeners.map(fn => fn({ reason: 'install' })));
+  assert.ok(calls.includes('restore'), 'Welcome back still runs');
+});
