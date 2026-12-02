@@ -431,16 +431,24 @@
     if (el.hasAttribute(SHIFT)) unmark(el);
   }
 
+  // The moves sit in a cascade layer: an !important rule in a layer beats every !important rule a site
+  // writes outside one, whatever its specificity, so a banner a site pins with an id and !important
+  // (OneTrust's #onetrust-banner-sdk{left:16px !important}) still moves out from under the sidebar
+  // (BLD-106). Only inline styles, which Atlas leaves to scripts, and a site's own layers rank above it.
+  const LAYER = 'atlas-sidebar-shift';
   function shiftRules(px) {
     if (!shiftCss) return;
     shiftCss.textContent = px > 0
-      ? `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;max-width:none !important}`
+      ? `@layer ${LAYER}{`
+        + `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;max-width:none !important}`
         + `[${FIT}]{width:calc(100vw - ${px}px) !important;min-width:0 !important}`
         + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px) !important}`
         + `[${SHIFT}="bleed"][${SHIFT_LEFT}]{left:attr(${SHIFT_LEFT} type(<length>), 0px) !important;right:auto !important}`
         + `[${SHIFT}="bleed"][${SHIFT_ML}]{margin-left:attr(${SHIFT_ML} type(<length>), 0px) !important}`
         + `[${SHIFT}="bleed"][${SHIFT_W}]{width:attr(${SHIFT_W} type(<length>), auto) !important;min-width:0 !important;max-width:none !important;box-sizing:border-box !important}`
-        // :where() keeps it at zero specificity, so a site's own body overflow (a modal's scroll lock) wins.
+        + '}'
+        // Outside the layer and at zero specificity (:where), so a site's own body overflow (a modal's
+        // scroll lock) wins.
         + (clipped ? ':where(body){overflow-x:clip}' : '')
       : '';
   }
