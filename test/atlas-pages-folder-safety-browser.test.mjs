@@ -126,7 +126,8 @@ test('a user file with front matter is left byte for byte when its Page is edite
 // back in place, on the real File System Access API (whose File.text() drops the mark).
 const readBytes = (tab, folder, name) => tab.evaluate(async (folder, name) => {
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
-  return [...new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer())];
+  // While Chrome swaps a saved file in, a read of it can fail for a moment; until() asks again.
+  try { return [...new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer())]; } catch { return null; }
 }, folder, name);
 const utf8 = value => [...new TextEncoder().encode(value)];
 

@@ -120,6 +120,24 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true, folded: true }));
       await until(async () => (await marginOf(page)) === '52px');
       await until(() => sideFrame(page).$('.strip [data-act="newtab"]'));
+      // Both plus buttons on the strip are drawn the same (Drew, 2026-12-02).
+      const pluses = await sideFrame(page).$$eval('.strip [data-act="newfold"], .strip [data-act="newtab"]', els => els.map(el => {
+        const box = el.querySelector('svg').getBoundingClientRect();
+        return JSON.stringify([el.querySelector('svg').innerHTML, box.width, box.height, getComputedStyle(el).color]);
+      }));
+      assert.equal(pluses.length, 2);
+      assert.equal(pluses[0], pluses[1], 'New project and New tab use the same plus');
+      // So is every button's hover box (Drew, 2026-12-02): tools, projects and tabs alike.
+      const boxes = await sideFrame(page).$$eval('.strip > button', els => els.map(el => {
+        const box = el.getBoundingClientRect();
+        return `${el.className.split(' ')[0]} ${box.width}x${box.height} ${getComputedStyle(el).borderRadius}`;
+      }));
+      assert.ok(['iconbtn', 'pbtn', 'ticon'].every(kind => boxes.some(b => b.startsWith(kind))), boxes.join(', '));
+      assert.deepEqual([...new Set(boxes.map(b => b.slice(b.indexOf(' ') + 1)))], ['36x36 8px'], boxes.join(', '));
+      if (process.env.SHOT) {
+        await page.mouse.move(26, (await sideFrame(page).$eval('.strip [data-act="newtab"]', el => el.getBoundingClientRect().top)) + 18);
+        await page.screenshot({ path: process.env.SHOT, clip: { x: 0, y: 0, width: 120, height: 380 } });
+      }
       const newTab = browser.waitForTarget(t => t.type() === 'page' && /newtab|new-tab-page/.test(t.url()), { timeout: 10_000 });
       await sideFrame(page).$eval('.strip [data-act="newtab"]', el => el.click());
       assert.ok(await newTab, 'the strip\'s New tab button opens a Chrome new tab');

@@ -33,7 +33,6 @@ const ICON = {
   chevr: '<path d="M10 7l5 5-5 5"/>',
   reopen: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  newtab: '<rect x="4" y="6" width="16" height="13" rx="2"/><path d="M12 9.5v6M9 12.5h6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -486,7 +485,7 @@ function renderStrip() {
     }).join('')}
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
     <hr>${icons(loose, 'ltab')}
-    <button class="iconbtn" type="button" data-act="newtab" title="New tab" aria-label="New tab">${svg('newtab')}</button>
+    <button class="iconbtn" type="button" data-act="newtab" title="New tab" aria-label="New tab">${svg('plus')}</button>
     ${stripRecall()}
     <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>
     <button class="iconbtn gear" type="button" data-act="settings" title="${SETTINGS_TIP}" aria-label="${SETTINGS_TIP}">${svg('gear')}</button>`;

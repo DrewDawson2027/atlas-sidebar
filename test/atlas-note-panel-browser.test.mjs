@@ -6,7 +6,7 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skip, sleep, withExtension } from './atlas-pages-headless.mjs';
+import { clickInFrame, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
 function site() {
   const server = http.createServer((req, res) => {
@@ -56,7 +56,8 @@ test('a note opens beside the site in the same tab, closes with its x and resize
       assert.equal(await until(async () => (await marginOf(page)) === '300px' && '300px'), '300px', 'only the rail before a note is open');
       const tabsBefore = (await browser.pages()).length;
       await sleep(800);
-      const before = await railPainted(page, seed);
+      let before;
+      await until(async () => { before = await railPainted(page, seed); return before.got === before.want; }); // a busy machine paints late
       assert.equal(before.got, before.want, 'the rail is painted, not covered by the closed note');
 
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', note: 'n1' }));
@@ -133,12 +134,13 @@ test('a note opens beside the site in the same tab, closes with its x and resize
       await page.setViewport({ width: 1800, height: 900 });
       assert.equal(await until(async () => (await marginOf(page)) === '600px' && '600px'), '600px', 'with room again, the note is beside the site');
 
-      await frame.click('[data-action="close-note"]');
+      await clickInFrame(page, frame, '[data-action="close-note"]');
       assert.equal(await until(async () => (await sidebarState(seed))?.note === null), true, 'the x clears the note');
       assert.equal(await until(async () => (await marginOf(page)) === '300px' && '300px'), '300px', 'the site gets the room back');
       assert.equal(await until(async () => !noteFrame(page)), true, 'the panel is gone');
       await sleep(500);
-      const after = await railPainted(page, seed);
+      let after;
+      await until(async () => { after = await railPainted(page, seed); return after.got === after.want; }); // a busy machine paints late
       assert.equal(after.got, after.want, 'after the x, the rail is painted again');
       assert.equal((await browser.pages()).length, tabsBefore, 'still no new tab');
     });
