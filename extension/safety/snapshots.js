@@ -189,7 +189,7 @@ export function createSnapshots({
     const newest = rows[0] && await readManifest(rows[0].manifest).catch(() => null);
     if (!same(current, data) && !same(current, newest)) {
       try { await save(current, 'before-restore', now(), rows); } catch (cause) {
-        throw new Error('A restore stopped half way, and there is not enough free space to finish safely. Free some space on this computer, then open this page again.', { cause });
+        throw new Error('A restore stopped half way, and Atlas could not save your newest changes before undoing it. Free some space on this computer, then try again.', { cause });
       }
     }
     await rollback(journal);
