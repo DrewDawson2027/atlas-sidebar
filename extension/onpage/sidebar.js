@@ -7,10 +7,12 @@
 //   - search across every project's tabs and Pages, and every other Page,
 //   - the folded 52px strip,
 //   - drag to reorder, and a menu per project (rename, color, bring back, close, remove).
+//   - reminders, when there are any (sidebar-reminders.js), and each project's "where I left off" line.
 // Width, fold and show/hide live in chrome.storage.local (atlas.sidebar); content.js reads the
 // same value to size the iframe and the page margin.
 import { COLORS, SIDEBAR_KEY, STORAGE_KEY, displayTitle, normalizeSidebar } from '../projects/projects-model.js';
 import * as Folder from '../pages/pages-folder.js';
+import { REMINDERS_KEY, createReminders } from './sidebar-reminders.js';
 
 const $ = sel => document.querySelector(sel);
 const list = $('#list');
@@ -39,6 +41,7 @@ const ICON = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   more: '<circle cx="12" cy="5.5" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="12" cy="18.5" r=".9"/>',
   mark: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>',
@@ -210,10 +213,29 @@ async function refresh() {
   // What the first drawing does not need comes after it. The index is started only now: it reads
   // every full Page, and storage answers one big read before the small ones queued behind it.
   const indexed = allPages ? null : indexPages();
+  await reminders.load(hereSite());
+  render();
   recall = await readRecall();
   renderRecall();
   if (indexed) { await indexed; render(); }
 }
+// A reminder about a tab opens the tab it is about, or goes to it when it is already open.
+async function openTabUrl(url, projectId) {
+  const win = (await chrome.tabs.getCurrent().catch(() => null))?.windowId;
+  const there = (await chrome.tabs.query({})).filter(t => (t.url || t.pendingUrl) === url);
+  const tab = there.find(t => t.windowId === win) || there[0];
+  if (tab) {
+    await chrome.tabs.update(tab.id, { active: true });
+    if (tab.windowId !== win) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    return;
+  }
+  if (projectId && state?.model.projects[projectId]) { await send('atlas.projects.openTab', { id: projectId, url }); return; }
+  await chrome.tabs.create({ url, ...(Number.isInteger(win) && { windowId: win }) });
+}
+const reminders = createReminders({ send, svg, esc, favicon, host, closeMenu: () => closeMenu(), changed: () => soon(0),
+  fail: e => { error = e?.message || 'Atlas could not do that.'; renderFoot(); },
+  openTab: openTabUrl, openPage: (pageId, blockId) => openRecall(pageId, blockId) });
+
 let timer = 0;
 function soon(ms = 150) { clearTimeout(timer); timer = setTimeout(refresh, ms); }
 
@@ -377,7 +399,7 @@ function renderList() {
   // and a changed one keeps what was typed in its name box.
   const none = all.length || editing?.kind === 'new' ? '' : `<div class="empty">A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
       You can also <a href="../pages/import.html" data-act="importnotes">import notes</a>.</div>`;
-  const html = `${pinnedTiles()}<section class="sec projsec" aria-label="Projects"><div class="label">Projects</div>${adder}${none}${rows.join('')}</section>${loosePagesSection()}${openTabs()}`;
+  const html = `${pinnedTiles()}${reminders.section()}<section class="sec projsec" aria-label="Projects"><div class="label">Projects</div>${adder}${none}${rows.join('')}</section>${loosePagesSection()}${openTabs()}`;
   if (list.dataset.drawn === 'list' && drawnList === html) return;
   const old = list.querySelector('input[data-edit]');
   const kept = old && document.activeElement === old ? { kind: old.dataset.edit, value: old.value, start: old.selectionStart, end: old.selectionEnd } : null;
@@ -399,6 +421,9 @@ function pinnedTiles() {
   return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<div class="tilebox"><button class="tile${t.id === here ? ' active' : ''}" type="button" draggable="true" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button><button class="unpin" type="button" data-act="unpin" data-tab="${t.id}" title="Unpin" aria-label="Unpin ${esc(tabTitle(t))}">${svg('unpin')}</button></div>`).join('')}</div>`;
 }
 
+// Only a website can come back later; a blank tab or a Chrome page has nothing to return to.
+const remindable = url => /^https?:\/\//i.test(url || '');
+
 // Every other tab open in this window that is in no project (BLD-85). A row switches to its tab, its x
 // closes it, its pin makes it a tile, and dragging it onto a project puts it there. New tab opens Chrome's own new tab at the end
 // of the tab strip, the same as Chrome's + button (Drew, 2026-11-29), so the section always shows.
@@ -408,6 +433,7 @@ function openTabs() {
   const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(tabTitle(t))}">
       ${iconImg(t)}
       <span class="ttl">${esc(tabTitle(t))}</span>
+      ${remindable(t.url) ? `<button class="x" type="button" data-act="remind" data-tab="${t.id}" title="Remind me" aria-label="Remind me about ${esc(tabTitle(t))}" aria-haspopup="menu">${svg('clock')}</button>` : ''}
       <button class="x" type="button" data-act="pin" data-tab="${t.id}" title="Pin to the top" aria-label="Pin ${esc(tabTitle(t))}">${svg('pin')}</button>
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
@@ -442,6 +468,14 @@ function canAddHere(p) {
   return Boolean(hereSite()) && p.id !== hereId() && !held;
 }
 
+// Where I left off: one line a person wrote when they closed the project, first thing in it until it is done.
+function nextLine(p) {
+  if (editing?.kind === 'next' && editing.id === p.id) return `<div class="inline"><input data-edit="next" value="${esc(p.next || '')}" placeholder="What's next?" aria-label="What's next in ${esc(nameOf(p))}?" maxlength="200"></div>`;
+  if (!p.next) return '';
+  return `<div class="trow nextrow" data-act="next" data-id="${p.id}" tabindex="0" role="button" title="${esc(`Next: ${p.next}`)}">${svg('pen')}<span class="ttl"><b>Next:</b> ${esc(p.next)}</span>
+    <button class="x" type="button" data-act="nextdone" data-id="${p.id}" title="Done" aria-label="Done: ${esc(p.next)}">${svg('check')}</button></div>`;
+}
+
 function body(p, open, here) {
   let tabs;
   if (open) {
@@ -449,6 +483,7 @@ function body(p, open, here) {
     tabs = shown.map(t => `<div class="trow${t.active && p.id === here ? ' active' : ''}" data-act="tab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(t.title)}">
         ${iconImg(t)}
         <span class="ttl">${esc(t.title)}</span>
+        ${remindable(t.url) ? `<button class="x" type="button" data-act="remind" data-tab="${t.id}" title="Remind me" aria-label="Remind me about ${esc(tabTitle(t))}" aria-haspopup="menu">${svg('clock')}</button>` : ''}
         <button class="x" type="button" data-act="closetab" data-tab="${t.id}" aria-label="Close ${esc(t.title)}">${svg('x')}</button>
       </div>`).join('');
     if (open.tabs.length > shown.length) tabs += `<div class="more-tabs">${plural(open.tabs.length - shown.length, 'more tab')}</div>`;
@@ -465,7 +500,7 @@ function body(p, open, here) {
   const pages = p.pageIds.map(id => state.pages?.[id]).filter(Boolean);
   const pageRows = pages.map(pg => `<div class="pgrow" data-act="page" data-id="${p.id}" data-page="${esc(pg.id)}" tabindex="0" role="button">
       ${svg('doc')}<span class="ttl">${esc(pg.title || 'Untitled')}</span></div>`).join('');
-  return `<div class="body">${tabs}${pageRows}</div>`;
+  return `<div class="body">${nextLine(p)}${tabs}${pageRows}</div>`;
 }
 
 function renderStrip() {
@@ -489,7 +524,7 @@ function renderStrip() {
     <button class="iconbtn" type="button" data-act="newfold" title="New project" aria-label="New project">${svg('plus')}</button>
     <hr>${icons(loose, 'ltab')}
     <button class="iconbtn" type="button" data-act="newtab" title="New tab" aria-label="New tab">${svg('plus')}</button>
-    ${stripRecall()}
+    ${reminders.stripIcon()}${stripRecall()}
     <button class="iconbtn hide${recallNotes()[0] ? '' : ' last'}" type="button" data-act="hide" title="${HIDE_TIP}" aria-label="${HIDE_TIP}">${svg('hide')}</button>
     <button class="iconbtn gear" type="button" data-act="settings" title="${SETTINGS_TIP}" aria-label="${SETTINGS_TIP}">${svg('gear')}</button>`;
   // Same as the list: an unchanged strip is not redrawn, so a click never lands mid-redraw.
@@ -671,7 +706,7 @@ function focusEditor(kept = null) {
     if (event.key === 'Escape') { editing = null; render(); return; }
     if (event.key !== 'Enter') return;
     const title = input.value.trim();
-    if (!title) { editing = null; render(); return; }
+    if (!title && editing?.kind !== 'next') { editing = null; render(); return; }
     const was = editing;
     editing = null;
     try {
@@ -682,6 +717,8 @@ function focusEditor(kept = null) {
         expanded[made.id] = true; saveExpanded();
       } else if (was?.kind === 'rename') {
         await send('atlas.projects.update', { id: was.id, title });
+      } else if (was?.kind === 'next') {
+        await send('atlas.projects.update', { id: was.id, next: title });
       }
     } catch { /* footer shows it */ }
     soon(0);
@@ -710,6 +747,7 @@ function openMenu(id, anchor) {
   menu.setAttribute('role', 'menu');
   menu.innerHTML = `<button class="mi" role="menuitem" data-m="newpage">New Page in this project</button>
     ${canAddHere(p) ? '<button class="mi" role="menuitem" data-m="addtab">Add this tab</button>' : ''}
+    <button class="mi" role="menuitem" data-m="next">Where I left off…</button>
     <hr><button class="mi" role="menuitem" data-m="rename">Rename</button>
     <div class="mh">Color</div>
     <div class="swatches" role="group" aria-label="Color">${COLORS.map(c => `<button role="menuitemradio" aria-checked="${c === p.color}" data-m="color" data-color="${c}" style="--pc:${color(c)}" aria-label="${c}" title="${c}"></button>`).join('')}</div>
@@ -746,7 +784,20 @@ function openMenu(id, anchor) {
       ask.querySelector('[data-m="really"]').focus();
       return;
     }
+    // Closing asks one optional thing: what comes next. Enter or Close closes it either way.
+    if (m === 'close') {
+      const ask = document.createElement('div');
+      ask.className = 'confirm';
+      ask.innerHTML = `<input class="mfield" type="text" maxlength="200" value="${esc(p.next || '')}" placeholder="What's next? (optional)" aria-label="What's next? (optional)">
+        <div class="cbtns"><button type="button" class="cbtn" data-m="cancel">Cancel</button><button type="button" class="cbtn" data-m="closenow">Close project</button></div>`;
+      b.replaceWith(ask);
+      const box = ask.querySelector('input');
+      box.focus();
+      box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ask.querySelector('[data-m="closenow"]').click(); } });
+      return;
+    }
     if (m === 'cancel') { closeMenu(); anchor.focus(); return; }
+    const nextText = menu.querySelector('.mfield')?.value.trim();
     closeMenu();
     try {
       if (m === 'rename') { editing = { kind: 'rename', id }; render(); return; }
@@ -754,7 +805,11 @@ function openMenu(id, anchor) {
       if (m === 'addtab') { expanded[id] = true; saveExpanded(); await send('atlas.projects.addTab', { id }); }
       if (m === 'color') await send('atlas.projects.update', { id, color: b.dataset.color });
       if (m === 'restore') await send('atlas.projects.setRestore', { id, restore: b.dataset.v });
-      if (m === 'close') await send('atlas.projects.close', { id });
+      if (m === 'next') { editing = { kind: 'next', id }; expanded[id] = true; saveExpanded(); render(); return; }
+      if (m === 'closenow') {
+        if (nextText !== (p.next || '')) await send('atlas.projects.update', { id, next: nextText });
+        await send('atlas.projects.close', { id });
+      }
       if (m === 'open') await send('atlas.projects.open', { id });
       if (m === 'really') await send('atlas.projects.remove', { id });
     } catch { /* footer shows it */ }
@@ -763,16 +818,26 @@ function openMenu(id, anchor) {
 }
 
 document.addEventListener('pointerdown', event => {
-  if (!event.target.closest('.menu') && !event.target.closest('[data-act="menu"]')) closeMenu();
+  if (!event.target.closest('.menu') && !event.target.closest('[data-act="menu"], #remind')) closeMenu();
 });
 
 // ---- clicks ----------------------------------------------------------------------------
 
+async function remindTab(tabId, anchor) {
+  const owner = projects().find(p => (openOf(p.id)?.tabs || []).some(t => t.id === tabId));
+  const t = (owner ? openOf(owner.id).tabs : state?.loose || []).find(x => x.id === tabId);
+  if (!t || !remindable(t.url)) return;
+  await reminders.openMenu({ url: t.url, title: tabTitle(t), tabId: t.id, projectId: owner?.id, canClose: true }, anchor);
+}
 let makingPage = false;
 async function act(el, event) {
   const a = el.dataset.act;
   const id = el.dataset.id || el.closest('[data-proj]')?.dataset.proj;
+  if (a.startsWith('rem') && a !== 'remind' && await reminders.act(a, el, event)) return;
   switch (a) {
+    case 'remind': event.stopPropagation(); await remindTab(Number(el.dataset.tab), el); return;
+    case 'next': editing = { kind: 'next', id }; expanded[id] = true; saveExpanded(); render(); return;
+    case 'nextdone': event.stopPropagation(); await send('atlas.projects.update', { id, next: '' }); soon(0); return;
     case 'toggle': {
       const open = openOf(id);
       const exp = isExpanded(id);
@@ -856,6 +921,13 @@ $('#fold').addEventListener('click', () => {
 });
 $('#hide').addEventListener('click', hideSidebar);
 $('#hide').title = HIDE_TIP;
+// Remind me, at the bottom, is about the site in front.
+$('#remind').addEventListener('click', event => {
+  event.stopPropagation();
+  if (document.querySelector('.remmenu')) { closeMenu(); return; }
+  const tab = state?.here?.tabId;
+  if (hereSite() && Number.isInteger(tab)) void remindTab(tab, event.currentTarget).catch(() => {});
+});
 $('#settings').addEventListener('click', () => void chrome.tabs.create({ url: chrome.runtime.getURL('projects/settings.html') }));
 
 // ---- drag to reorder -------------------------------------------------------------------
@@ -997,7 +1069,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (noteChanged) { renderRecall(); renderStrip(); }
   }
   pagesChanged(changes);
-  if (changes[STORAGE_KEY] || changes[PREFS_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
+  if (changes[STORAGE_KEY] || changes[PREFS_KEY] || changes[REMINDERS_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
 });
 for (const ev of [chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onMoved,
   chrome.tabs.onAttached, chrome.tabs.onDetached, chrome.tabGroups?.onUpdated, chrome.tabGroups?.onRemoved, chrome.tabGroups?.onCreated]) {
