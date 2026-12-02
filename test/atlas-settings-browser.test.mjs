@@ -48,7 +48,7 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
       const settings = await target.page();
       await settings.waitForSelector('#shown');
       assert.equal(await settings.$eval('h1', h => h.textContent), 'Settings');
-      assert.deepEqual(await settings.$$eval('.snav a', as => as.map(a => a.textContent)), ['General', 'Welcome back', 'Import notes']);
+      assert.deepEqual(await settings.$$eval('.snav a', as => as.map(a => a.textContent)), ['General', 'Welcome back', 'Backup', 'Recently removed', 'Import notes']);
 
       // Sidebar width: the slider saves and the open list on the site takes it.
       await settings.$eval('#width', i => { i.value = '320'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
@@ -84,7 +84,7 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
         barBottom: document.querySelector('.bar').getBoundingClientRect().bottom, height: innerHeight,
       }));
       assert.deepEqual(layout.top, ['search', 'fold'], 'the top row is only search and fold');
-      assert.deepEqual(layout.bar, [['settings', 'Settings'], ['hide', 'Hide']], 'Settings and Hide are named, at the bottom');
+      assert.deepEqual(layout.bar, [['settings', 'Settings'], ['remind', 'Remind me'], ['hide', 'Hide']], 'Settings, Remind me and Hide are named, at the bottom');
       assert.ok(layout.height - layout.barBottom < 2, 'the bar sits at the very bottom of the sidebar');
       await settings.close();
     });

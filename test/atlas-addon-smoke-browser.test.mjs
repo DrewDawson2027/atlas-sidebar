@@ -9,7 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { extension, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
-const PAGES = ['projects/settings.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'pages/page.html', 'pages/import.html', 'onpage/sidebar.html'];
+const PAGES = ['projects/settings.html', 'projects/welcome.html', 'projects/welcome-settings.html', 'projects/backup.html', 'projects/removed.html', 'pages/page.html', 'pages/import.html', 'onpage/sidebar.html'];
 
 test('every extension page opens with no error or missing file', { skip, timeout: 120_000 }, async () => {
   await withExtension(async ({ browser, base }) => {

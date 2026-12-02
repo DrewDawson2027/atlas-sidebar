@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recently removed - Atlas settings</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="projects-pages.css">
+</head>
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r" href="../projects/settings.html">General</a>
+    <a class="r" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r" href="../projects/backup.html">Backup</a>
+    <a class="r on" aria-current="page" href="../projects/removed.html">Recently removed</a>
+    <a class="r" href="../pages/import.html">Import notes</a>
+  </nav>
+  <main class="sbody" aria-labelledby="title">
+    <h1 id="title">Recently removed</h1>
+    <p class="lede">Projects and Pages you remove stay here for 30 days. Restore puts one back where it was.</p>
+    <section aria-label="Removed projects and Pages"><div class="list" id="items"></div></section>
+    <p class="saved" id="saved" role="status" aria-live="polite"></p>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="removed.js"></script>
+</body>
+</html>

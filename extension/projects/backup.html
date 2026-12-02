@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backup - Atlas settings</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="projects-pages.css">
+</head>
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r" href="../projects/settings.html">General</a>
+    <a class="r" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r on" aria-current="page" href="../projects/backup.html">Backup</a>
+    <a class="r" href="../projects/removed.html">Recently removed</a>
+    <a class="r" href="../pages/import.html">Import notes</a>
+  </nav>
+  <main class="sbody" aria-labelledby="title">
+    <h1 id="title">Backup</h1>
+    <p class="lede">Atlas saves a copy of your projects, Pages, pictures and reminders once a day, on this computer. If something goes wrong, go back to one.</p>
+
+    <section aria-labelledby="copies-title">
+      <h2 id="copies-title">Saved copies</h2>
+      <div class="card">
+        <div class="set">
+          <div class="l"><b>Last saved</b><span id="last">Checking…</span></div>
+          <button class="btn" id="copy-now" type="button">Save a copy now</button>
+        </div>
+      </div>
+      <div class="list" id="copies"></div>
+    </section>
+
+    <section aria-labelledby="folder-title">
+      <h2 id="folder-title">Outside Chrome</h2>
+      <div class="card">
+        <div class="set">
+          <div class="l"><b>Backup folder</b><span id="folder-desc">Checking…</span></div>
+          <div class="btns"><button class="btn" id="folder-stop" type="button" hidden>Stop</button><button class="btn" id="folder-save" type="button" hidden>Save now</button><button class="btn" id="folder-pick" type="button">Choose folder</button></div>
+        </div>
+        <div class="set">
+          <div class="l"><b>Backup file</b><span>One file with everything in it, for moving to another computer or keeping somewhere safe.</span></div>
+          <button class="btn" id="download" type="button">Download</button>
+        </div>
+        <div class="set" id="file-row">
+          <div class="l"><b>Restore from a file</b><span>Pick an Atlas backup file. It replaces what is in Atlas now.</span></div>
+          <button class="btn" id="file-pick" type="button">Choose file</button>
+          <input type="file" id="file" accept=".json,application/json" hidden aria-label="Backup file">
+        </div>
+      </div>
+    </section>
+    <p class="saved" id="saved" role="status" aria-live="polite"></p>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="backup.js"></script>
+</body>
+</html>
