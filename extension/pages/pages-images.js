@@ -10,6 +10,8 @@
 // A picture no page uses any more is removed by sweepImages a week after it was first seen
 // unused, so Undo, the deleted-page banner and any open tab still find it in the meantime.
 
+import { imageRefs as trashImageRefs } from '../safety/trash.js';
+
 export const IMAGE_PREFIX = 'atlas.pageImg.';
 export const REF_PREFIX = 'atlas-img:';
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -52,7 +54,7 @@ export const UNUSED_KEY = 'atlas.pageImgUnused';
 // picture pasted again while the sweep runs is never removed under it (BLD-70).
 const IMAGE_LOCK = 'atlas.pages.images';
 let fallback = Promise.resolve();
-function withImageLock(task, { locks = globalThis.navigator?.locks } = {}) {
+export function withImageLock(task, { locks = globalThis.navigator?.locks } = {}) {
   if (locks && typeof locks.request === 'function') return locks.request(IMAGE_LOCK, { mode: 'exclusive' }, () => task());
   const run = fallback.then(() => task());
   fallback = run.catch(() => {});
@@ -112,17 +114,22 @@ export async function inlineImages(storage, doc) {
   };
 }
 
+// The service worker supplies the IDB reader before its startup sweep. Node can inject a
+// lightweight reader; a failed reference lookup aborts the sweep rather than losing pictures.
+let snapshotRefs = () => [];
+export const setSnapshotImageRefs = read => { snapshotRefs = read; };
+
 // Removes pictures no page has used for keepMs. Reads key names and page records only, never
 // the pictures themselves. Resolves with how many it removed.
 export function sweepImages(storage, options = {}) {
   return withImageLock(() => sweepNow(storage, options));
 }
 
-async function sweepNow(storage, { now = Date.now(), keepMs = KEEP_MS } = {}) {
+async function sweepNow(storage, { now = Date.now(), keepMs = KEEP_MS, snapshotImageRefs = snapshotRefs } = {}) {
   const keys = typeof storage.getKeys === 'function' ? await storage.getKeys() : Object.keys(await storage.get(null));
   const pageKeys = keys.filter(key => key.startsWith(PAGE_PREFIX));
   const got = await storage.get([...pageKeys, UNUSED_KEY]);
-  const used = new Set();
+  const used = new Set([...await trashImageRefs(storage), ...await snapshotImageRefs()]);
   for (const key of pageKeys) {
     const blocks = got[key]?.blocks;
     if (!Array.isArray(blocks)) continue;

@@ -13,11 +13,13 @@
 // also come from Atlas's own content script on a website, which can only send a width, a fold
 // or a shown flag. Everything else must come from one of Atlas's own pages.
 import * as M from './projects-model.js';
+import * as Trash from '../safety/trash.js';
+import { projectId as validProjectId, same, select, PROJECT_LOCK, withProjectLock } from '../safety/records.js';
 import * as Pages from '../pages/pages-store.js';
 import { appendNote } from '../pages/pages-model.js';
 import { SESSION_KEY as AGENT_TABS_KEY } from '../agent-tabs/agent-tabs-model.js';
 
-export const LOCK = 'atlas.projects.write';
+export const LOCK = PROJECT_LOCK;
 export const PENDING_KEY = 'atlas.welcome.pending'; // chrome.storage.session: { offer: [ids], restored: [ids], at }
 export const WELCOME_PATH = 'projects/welcome.html';
 // Atlas's new tab page, retired 2026-11-30 (Drew: Chrome's own new tab, so Chrome adds no
@@ -44,16 +46,6 @@ const PAGE_MESSAGES = new Set([
 class Refusal extends Error {}
 const refuse = message => { throw new Refusal(message); };
 
-function makeChain(locks) {
-  let fallback = Promise.resolve();
-  return task => {
-    if (locks && typeof locks.request === 'function') return locks.request(LOCK, { mode: 'exclusive' }, () => task());
-    const run = fallback.then(() => task());
-    fallback = run.catch(() => {});
-    return run;
-  };
-}
-
 export function createProjectsService({
   api = globalThis.chrome,
   locks = globalThis.navigator?.locks,
@@ -63,7 +55,7 @@ export function createProjectsService({
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = id => clearTimeout(id),
 } = {}) {
-  const withLock = makeChain(locks);
+  const withLock = task => withProjectLock(task, { locks });
   const local = api.storage.local;
   const session = api.storage.session || api.storage.local;
   const newTabPage = () => api.runtime.getURL(NEWTAB_PATH);
@@ -77,7 +69,7 @@ export function createProjectsService({
   async function readLive() {
     const raw = (await session.get(M.LIVE_KEY))[M.LIVE_KEY];
     const live = {};
-    if (raw && typeof raw === 'object') for (const [gid, pid] of Object.entries(raw)) if (/^\d+$/.test(gid) && typeof pid === 'string') live[gid] = pid;
+    if (raw && typeof raw === 'object') for (const [gid, pid] of Object.entries(raw)) if (/^\d+$/.test(gid) && validProjectId(pid)) live[gid] = pid;
     return live;
   }
   async function writeLive(live) {
@@ -88,12 +80,15 @@ export function createProjectsService({
   function transact(op) {
     return withLock(() => change(op));
   }
-  async function change(op) { // only ever called while holding the lock
+  async function change(op, { verify = false } = {}) { // only ever called while holding the lock
     const model = await readModel();
     const live = await readLive();
     const out = (await op(model, live)) || {};
     if (out.model && JSON.stringify(out.model) !== JSON.stringify(model)) await local.set({ [M.STORAGE_KEY]: out.model });
     if (out.live && JSON.stringify(out.live) !== JSON.stringify(live)) await writeLive(out.live);
+    if (verify && ((out.model && !same(out.model, await readModel())) || (out.live && !same(out.live, await readLive())))) {
+      throw new Error('Could not verify the open projects after restoring.');
+    }
     return out.result;
   }
 
@@ -115,12 +110,31 @@ export function createProjectsService({
 
   // The snapshot is taken under the lock, after the paused check, so a project removed or closed while
   // a sync waits is never rebuilt from tabs read before the removal.
+  async function syncLocked({ beforeRestore } = {}) {
+    const { groups, tabs, skip } = await snapshot();
+    await change((model, live) => {
+      const expected = new Map();
+      // A backup need not contain every project that is open now. Keep its bound group and
+      // record rather than adopting it under a new id or opening a second set of tabs.
+      if (beforeRestore) for (const group of groups) {
+        const id = live[String(group.id)];
+        if (!id) continue;
+        if (!M.get(model, id)) model = M.restoreProject(model, M.get(beforeRestore, id) || { id }, { id });
+        expected.set(String(group.id), id);
+      }
+      const synced = M.syncLive(model, { groups, tabs, live, skip }, { now: now(), makeId, newTabPage: newTabPage() });
+      for (const [gid, id] of expected) {
+        if (synced.live[gid] !== id) refuse('An open tab group could not be kept. Close it before restoring.');
+      }
+      return synced;
+    }, { verify: Boolean(beforeRestore) });
+  }
+
   async function syncNow() {
     if (paused > 0) return;
     const ran = await withLock(async () => {
       if (paused > 0) return false;
-      const { groups, tabs, skip } = await snapshot();
-      await change((model, live) => M.syncLive(model, { groups, tabs, live, skip }, { now: now(), makeId, newTabPage: newTabPage() }));
+      await syncLocked();
       return true;
     });
     if (ran) await markSeen().catch(() => {});
@@ -239,7 +253,13 @@ export function createProjectsService({
     return run;
   }
 
-  async function openOne(id, sender, { focus = true } = {}) {
+  function openOne(id, sender, options) {
+    // Hold the lock from the model read through binding the group. A restore (or remove)
+    // must not run in between and leave newly created tabs bound to a missing project.
+    return withLock(() => openLocked(id, sender, options));
+  }
+
+  async function openLocked(id, sender, { focus = true } = {}) {
     const model = await readModel();
     const project = M.get(model, id) || refuse('That project is gone.');
     const live = await readLive();
@@ -263,14 +283,9 @@ export function createProjectsService({
       for (const [index, tab] of urls.entries()) {
         made.push(await api.tabs.create({ windowId, url: tab.url, active: focus && index === 0, pinned: false }));
       }
-      // Grouping, naming and mapping happen under the lock, so a sync already under way finishes first
-      // and the next one sees the group as this project's, never as a new unnamed group.
-      const groupId = await withLock(async () => {
-        const gid = await api.tabs.group({ tabIds: made.map(t => t.id), createProperties: { windowId } });
-        await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(gid)]: id } }));
-        await api.tabGroups.update(gid, { title: M.displayTitle(project), color: project.color, collapsed: false });
-        return gid;
-      });
+      const groupId = await api.tabs.group({ tabIds: made.map(t => t.id), createProperties: { windowId } });
+      await change((m, l) => ({ live: { ...Object.fromEntries(Object.entries(l).filter(([, pid]) => pid !== id)), [String(groupId)]: id } }));
+      await api.tabGroups.update(groupId, { title: M.displayTitle(project), color: project.color, collapsed: false });
       if (focus) await api.windows.update(windowId, { focused: true }).catch(() => {});
       return { groupId, opened: true };
     });
@@ -394,10 +409,13 @@ export function createProjectsService({
       const id = projectId(msg.id);
       const patch = {};
       if (msg.title !== undefined) patch.title = M.cleanTitle(str(msg.title, 'A name')) || refuse('Give the project a name.');
+      if (msg.next !== undefined) patch.next = M.cleanTitle(str(msg.next, 'The next step'), 200);
       if (msg.color !== undefined) patch.color = M.COLORS.includes(msg.color) ? msg.color : refuse('Pick one of Chrome\'s group colors.');
-      await transact(model => ({ model: M.update(model, id, patch, { now: now() }) }));
-      const groupId = Object.entries(await readLive()).find(([, pid]) => pid === id)?.[0];
-      if (groupId) await api.tabGroups.update(Number(groupId), { ...(patch.title ? { title: patch.title } : {}), ...(patch.color ? { color: patch.color } : {}) }).catch(() => {});
+      await withLock(async () => {
+        await change(model => ({ model: M.update(model, id, patch, { now: now() }) }));
+        const groupId = Object.entries(await readLive()).find(([, pid]) => pid === id)?.[0];
+        if (groupId && (patch.title || patch.color)) await api.tabGroups.update(Number(groupId), { ...(patch.title ? { title: patch.title } : {}), ...(patch.color ? { color: patch.color } : {}) }).catch(() => {});
+      });
       return { ok: true };
     },
     'atlas.projects.move': async msg => {
@@ -413,14 +431,30 @@ export function createProjectsService({
     // Removes the project from Atlas. Its open tabs stay open, out of any group.
     'atlas.projects.remove': async msg => {
       const id = projectId(msg.id);
-      // Mirroring stays paused from the save through the ungroup, so a sync cannot bring the group back as a new project.
-      await paused_(async () => {
+      await withLock(async () => {
+        const before = await readModel();
+        if (!M.get(before, id)) return;
         const live = await readLive();
-        const groupId = Object.entries(live).find(([, pid]) => pid === id)?.[0];
-        await transact((model, l) => { const next = { ...l }; if (groupId) delete next[groupId]; return { model: M.remove(model, id), live: next }; });
-        if (groupId) {
-          const tabs = (await api.tabs.query({})).filter(t => String(t.groupId) === groupId);
-          if (tabs.length && api.tabs.ungroup) await api.tabs.ungroup(tabs.map(t => t.id)).catch(() => {});
+        const { groups, tabs, skip } = await snapshot();
+        // Capture the group's latest tabs under the same lock, before it can be ungrouped.
+        const synced = M.syncLive(before, { groups, tabs, live, skip }, { now: now(), makeId, newTabPage: newTabPage() });
+        const project = M.get(synced.model, id);
+        const groupIds = Object.keys(synced.live).filter(gid => synced.live[gid] === id);
+        const openTabs = tabs.filter(tab => groupIds.includes(String(tab.groupId)));
+        const index = synced.model.order.indexOf(id);
+        const prior = (await Trash.list(local)).find(row => row.kind === 'project' && !row.restoredId
+          && row.index === index && same(row.project, project));
+        if (!prior) await Trash.put(local, { id: globalThis.crypto.randomUUID(), kind: 'project', at: now(),
+          title: M.displayTitle(project), project, index });
+        // Checkpoint the fresh tabs before ungrouping. If interrupted here, the next
+        // attempt uses the same trash row even though Chrome no longer has the group.
+        if (openTabs.length) {
+          if (!same(synced.model, before)) await local.set({ [M.STORAGE_KEY]: synced.model });
+          await api.tabs.ungroup(openTabs.map(tab => tab.id));
+        }
+        await local.set({ [M.STORAGE_KEY]: M.remove(synced.model, id) });
+        if (!same(live, synced.live) || groupIds.length) {
+          await writeLive(Object.fromEntries(Object.entries(synced.live).filter(([, pid]) => pid !== id)));
         }
       });
       return { ok: true };
@@ -447,10 +481,12 @@ export function createProjectsService({
     },
     'atlas.projects.newPage': async (msg, sender) => {
       const id = projectId(msg.id);
-      const model = await readModel();
-      if (!M.get(model, id)) refuse('That project is gone.');
-      const { doc, url } = await Pages.createPage(api.runtime, local, 'blank');
-      await transact(m => ({ model: M.addPage(m, id, doc.id) }));
+      const { doc, url } = await withLock(async () => {
+        if (!M.get(await readModel(), id)) refuse('That project is gone.');
+        const created = await Pages.createPage(api.runtime, local, 'blank');
+        await change(m => ({ model: M.addPage(m, id, created.doc.id) }));
+        return created;
+      });
       if (msg.inPlace) await setSidebar({ note: doc.id });
       else await openInProject(id, url, sender);
       return { ok: true, pageId: doc.id };
@@ -485,9 +521,12 @@ export function createProjectsService({
         pageId = best?.id ?? null;
       }
       if (pageId === null) {
-        const { doc } = await Pages.createPage(api.runtime, local, 'blank', { title: 'Notes' });
-        await transact(m => ({ model: M.addPage(m, id, doc.id) }));
-        pageId = doc.id;
+        pageId = await withLock(async () => {
+          if (!M.get(await readModel(), id)) refuse('That project is gone.');
+          const { doc } = await Pages.createPage(api.runtime, local, 'blank', { title: 'Notes' });
+          await change(m => ({ model: M.addPage(m, id, doc.id) }));
+          return doc.id;
+        });
       }
       const source = /^https?:/i.test(sender?.tab?.url || '') ? { url: sender.tab.url, title: sender.tab.title || '' } : null;
       // Whether the note landed is decided inside the page lock, on the copy the note was added
@@ -645,7 +684,7 @@ export function createProjectsService({
     return true;
   }
   async function latestPageId() {
-    const all = await local.get(null);
+    const all = await select(local, key => key.startsWith(Pages.KEY_PREFIX));
     let best = null;
     for (const [key, doc] of Object.entries(all || {})) {
       if (!key.startsWith(Pages.KEY_PREFIX) || !doc || typeof doc !== 'object') continue;
@@ -691,7 +730,7 @@ export function createProjectsService({
     }
   }
 
-  return { listen, onMessage, syncNow, markSeen, closedAt, scheduleSync, startupRestore, openProject, closeProject, toggleSidebar, state, readModel, readLive, handlers };
+  return { listen, onMessage, withLock, syncNow, syncLocked, markSeen, closedAt, scheduleSync, startupRestore, openProject, closeProject, toggleSidebar, state, readModel, readLive, handlers };
 }
 
 function safeIcon(url) {
@@ -699,31 +738,26 @@ function safeIcon(url) {
 }
 
 let service = null;
-export function initProjectsBackground({ settle } = {}) {
+export function initProjectsBackground({ api = globalThis.chrome, projects, settle, beforeStart, beforeUpgrade } = {}) {
   if (service) return service;
-  service = createProjectsService();
+  service = projects || createProjectsService({ api });
   service.listen();
-  chrome.runtime.onStartup.addListener(() => { void service.startupRestore({ settle }).catch(() => {}); });
-  chrome.runtime.onInstalled.addListener(details => {
-    void service.syncNow().catch(() => {});
-    // Declared content scripts reach only pages loaded after an install or update; put the sidebar
-    // script into the tabs someone already had open (2026-12-01).
-    void injectIntoOpenTabs().catch(() => {});
-    // Chrome loads an add-on given on the command line (--load-extension, as the Atlas Test
-    // browser does) fresh on every start: it reports an install each time and never sends
-    // onStartup. An install that finds projects already saved is such a start, so it gets
-    // the same Welcome back as onStartup (2026-11-29). A real first install has none.
-    if (details?.reason === 'install') {
-      void service.readModel()
-        .then(model => (Object.keys(model?.projects || {}).length ? service.startupRestore({ settle }) : null))
-        .catch(() => {});
+  api.runtime.onStartup.addListener(() => Promise.resolve().then(() => beforeStart?.())
+    .then(() => service.startupRestore({ settle })).catch(() => {}));
+  api.runtime.onInstalled.addListener(details => (async () => {
+    await beforeStart?.();
+    if (details?.reason === 'update') await beforeUpgrade?.();
+    await service.syncNow();
+    await injectIntoOpenTabs(api).catch(() => {});
+    // A --load-extension browser reports install on each start, never onStartup.
+    if (details?.reason === 'install' && (await service.readModel()).order.length) await service.startupRestore({ settle });
+    if (details?.reason === 'update') {
+      await narrowOldDefaults(api.storage.local).catch(() => {});
+      await retireOldNewTab(api).catch(() => {});
     }
-    // The rail and note got narrower (2026-11-27). Someone still on the old defaults moves to the new
-    // ones; a width they dragged to themselves is kept.
-    if (details?.reason === 'update') void narrowOldDefaults().catch(() => {});
-    if (details?.reason === 'update') void retireOldNewTab().catch(() => {});
-  });
-  void service.syncNow().catch(() => {});
+  })().catch(() => {}));
+  // The IDB recovery check also lets the update event register its snapshot before mirroring.
+  void Promise.resolve().then(() => beforeStart?.()).then(() => beforeUpgrade?.()).then(() => service.syncNow()).catch(() => {});
   return service;
 }
 // Chrome does not run a newly installed or updated extension's declared content scripts in tabs that
