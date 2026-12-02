@@ -34,6 +34,8 @@ const ICON = {
   pen: '<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M10 14l.6-2.8L18 3.8a1.6 1.6 0 0 1 2.2 2.2l-7.4 7.4z"/>',
   reopen: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  pin: '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>',
+  unpin: '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7M4 4l16 16"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -389,16 +391,16 @@ let drawnList = '';
 // Layout C (Drew, 2026-12-01): tiles for pinned tabs, then Projects, Pages and Tabs, each section with its
 // own "New" row first. A project shows only what it holds; adding to it is a drag or its menu, so no
 // "New Page" or "Add this tab" row repeats inside every project.
-// Chrome's pinned tabs, as big tiles. A pinned tab cannot be in a tab group, so none is in a project.
+// Chrome's pinned tabs, as big tiles, with Unpin in the corner (Drew, 2026-12-02: no way to see how). A pinned tab cannot be in a tab group, so none is in a project.
 function pinnedTiles() {
   const tabs = (state?.loose || []).filter(t => t.pinned);
   if (!tabs.length) return '';
   const here = state?.here?.tabId;
-  return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<button class="tile${t.id === here ? ' active' : ''}" type="button" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button>`).join('')}</div>`;
+  return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<div class="tilebox"><button class="tile${t.id === here ? ' active' : ''}" type="button" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button><button class="unpin" type="button" data-act="unpin" data-tab="${t.id}" title="Unpin" aria-label="Unpin ${esc(tabTitle(t))}">${svg('unpin')}</button></div>`).join('')}</div>`;
 }
 
 // Every other tab open in this window that is in no project (BLD-85). A row switches to its tab, its x
-// closes it, and dragging it onto a project puts it there. New tab opens Chrome's own new tab at the end
+// closes it, its pin makes it a tile, and dragging it onto a project puts it there. New tab opens Chrome's own new tab at the end
 // of the tab strip, the same as Chrome's + button (Drew, 2026-11-29), so the section always shows.
 function openTabs() {
   const tabs = (state?.loose || []).filter(t => !t.pinned);
@@ -406,6 +408,7 @@ function openTabs() {
   const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(tabTitle(t))}">
       ${iconImg(t)}
       <span class="ttl">${esc(tabTitle(t))}</span>
+      <button class="x" type="button" data-act="pin" data-tab="${t.id}" title="Pin to the top" aria-label="Pin ${esc(tabTitle(t))}">${svg('pin')}</button>
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
   const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
@@ -786,6 +789,7 @@ async function act(el, event) {
     case 'ltab': await chrome.tabs.update(Number(el.dataset.tab), { active: true }); return;
     // Chrome's own new tab, at the end of this window's tab strip, as Chrome's + button opens it.
     case 'newtab': { const win = (await chrome.tabs.getCurrent().catch(() => null))?.windowId; await chrome.tabs.create(Number.isInteger(win) ? { windowId: win } : {}); return; }
+    case 'pin': case 'unpin': event.stopPropagation(); await chrome.tabs.update(Number(el.dataset.tab), { pinned: a === 'pin' }); return;
     case 'lclose': event.stopPropagation(); await chrome.tabs.remove(Number(el.dataset.tab)); return;
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
@@ -821,7 +825,8 @@ document.addEventListener('click', event => {
   void act(el, event).catch(() => {});
 });
 document.addEventListener('keydown', event => {
-  const el = event.target.closest?.('[data-act][role="button"]');
+  // A button inside a row (Pin, close, the project's menu) does its own thing on Enter, not the row's.
+  const el = event.target.closest?.('button') ? null : event.target.closest?.('[data-act][role="button"]');
   if (el && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); void act(el, event).catch(() => {}); return; }
   // Alt+Up / Alt+Down moves a focused project row: the keyboard way to reorder.
   const row = event.target.closest?.('.prow');

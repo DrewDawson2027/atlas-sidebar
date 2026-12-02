@@ -95,7 +95,15 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       await mailFrame.evaluate(id => chrome.tabs.remove(id), opened.id);
 
       // A tab pinned in Chrome is a tile at the top instead of a row, and a click goes to it.
-      const mailId = await mailFrame.evaluate(async () => { const t = await chrome.tabs.getCurrent(); await chrome.tabs.update(t.id, { pinned: true }); return t.id; });
+      // Drew, 2026-12-02: pinning and unpinning is in the sidebar too. A row has Pin, its tile has Unpin.
+      const mailId = await mailFrame.evaluate(async () => (await chrome.tabs.getCurrent()).id);
+      const isPinned = () => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).pinned, mailId);
+      // By keyboard: focus the row, Tab to Pin, Enter. Enter on the button pins and is not the row's own.
+      await mailFrame.focus(`.trow.loose[data-tab="${mailId}"]`);
+      await mail.keyboard.press('Tab');
+      assert.equal(await mailFrame.evaluate(() => document.activeElement.dataset.act), 'pin', 'Tab reaches Pin');
+      await mail.keyboard.press('Enter');
+      assert.ok(await until(isPinned), 'Pin on the row pins the tab in Chrome');
       const tile = `.tile[data-tab="${mailId}"]`;
       assert.ok(await until(() => mailFrame.$(tile)), 'the pinned tab is a tile');
       assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('gmail - Site')), 'and not a row as well');
@@ -106,7 +114,12 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       await mailFrame.$eval(tile, el => el.click());
       assert.ok(await until(() => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).active, mailId)), 'its tile switches to it');
       await sleep(1500); // the switch's own refresh is over, so only the unpin can bring the row back
-      await mailFrame.evaluate(id => chrome.tabs.update(id, { pinned: false }), mailId);
+      const unpin = `.unpin[data-tab="${mailId}"]`;
+      await mailFrame.hover(tile);
+      assert.ok(await until(() => mailFrame.$eval(unpin, el => getComputedStyle(el).opacity === '1')), 'Unpin shows when you point at the tile');
+      assert.ok(await mailFrame.$eval(unpin, el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), 'and nothing covers it');
+      await mailFrame.$eval(unpin, el => el.click());
+      assert.ok(await until(async () => !(await isPinned())), 'Unpin unpins the tab in Chrome');
       assert.ok(await until(async () => (await openTabs(mailFrame)).includes('gmail - Site')), 'unpinned, it is a row again');
       // A tab that joins a project, from that project's menu, leaves the open tabs.
       await mailFrame.$eval('.prow .more', el => el.click());

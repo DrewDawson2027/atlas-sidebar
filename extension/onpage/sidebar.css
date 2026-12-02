@@ -56,8 +56,18 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; scrollbar-width: thin; font-size: 13.5px; }
 /* Pinned tabs, then one section each for Projects, Pages and Tabs with a full-width rule between (Drew, 2026-12-01) */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 8px; padding: 2px 0 8px; }
+.tilebox { position: relative; display: grid; container-type: inline-size; }
 .tile { height: 40px; display: grid; place-items: center; border-radius: 10px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--border2); }
 .tile:hover { background: var(--hover); }
+.unpin { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); opacity: 0; }
+.tilebox:hover .unpin, .unpin:focus-visible { opacity: 1; }
+.unpin:hover { background: var(--sunk); color: var(--text); }
+.unpin svg.i { width: 13px; height: 13px; }
+/* A wide tile has room for a bigger one, in the middle of its right end. */
+@container (min-width: 96px) {
+  .unpin { top: 6px; right: 6px; width: 28px; height: 28px; }
+  .unpin svg.i { width: 17px; height: 17px; }
+}
 .tile.active { background: var(--surface); box-shadow: var(--lift); }
 .sec { margin: 0 -8px; padding: 8px; }
 .sec + .sec { border-top: 1px solid var(--border2); }
@@ -94,7 +104,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .ttl { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 13.5px;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); }
 .trow .x { width: 20px; height: 20px; display: none; place-items: center; border-radius: 4px; color: var(--muted); }
-.trow:hover .x { display: grid; }
+.trow:hover .x, .trow:focus-within .x { display: grid; }
 .trow .x:hover { background: var(--sunk); color: var(--text); }
 .trow .x svg.i { width: 13px; height: 13px; }
 .label { font-weight: 500; font-size: 11.5px; color: var(--faint); padding: 8px 8px 2px; }
