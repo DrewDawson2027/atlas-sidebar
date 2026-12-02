@@ -1,137 +1,20 @@
-// Reminders from dates written in a Page, and "From your notes" for the site being visited
-// (BLD-67). No AI: Atlas reads dates ("before Friday", "Dec 5", "12/1") and site names in the
-// person's own words. A reminder is a Chrome alarm plus a notification; clicking the
-// notification opens the Page. The words never leave the computer.
-//
-// Reminders live under one storage key, one per line of writing:
-//   atlas.reminders = { [id]: { id, pageId, blockId, text, phrase, at, createdAt, fired? } }
-// Chrome may drop alarms on a browser restart, so starting the background arms every waiting
-// reminder again; one whose time passed while Chrome was closed fires at once.
+// One local queue for line, tab, and site reminders. The Page still offers dates in its
+// own writing; the worker owns delivery. A due reminder is work to do, not a receipt
+// for a notification that may already have been dismissed.
+import { findDates, nextRepeat } from './reminder-dates.js';
+export { findDates, label, nextRepeat, presets } from './reminder-dates.js';
 
 export const REMINDERS_KEY = 'atlas.reminders';
 export const ALARM_PREFIX = 'atlas.reminder.';
 const PAGE_PREFIX = 'atlas.page.';
-const HOUR = 9;
-const DAY_MS = 24 * 60 * 60 * 1000;
-const FIRED_KEEP_MS = 30 * DAY_MS;
+const TRASH_PREFIX = 'atlas.trash.';
+const SUMMARY_ID = `${ALARM_PREFIX}summary`;
+const HOUR_MS = 3600000;
+const FIRED_KEEP_MS = 30 * 24 * HOUR_MS;
+const MAX_TIME = 8640000000000000;
 
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const WEEKDAY_WORD = '(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)';
-const MONTH_WORD = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-// Words that turn a weekday into a deadline. A bare weekday ("Monday blues") is not one.
-const TRIGGER = '(before|by|on|next|this|due|until|till|remind me(?: on)?)';
-const LEAD = `(?:\\b(before|by|on|due|until|till)\\s+)?`;
-
-const WEEKDAY_RE = new RegExp(`\\b${TRIGGER}\\s+${WEEKDAY_WORD}\\b`, 'gi');
-const TOMORROW_RE = /\b(before\s+|by\s+)?tomorrow\b/gi;
-const MONTH_DAY_RE = new RegExp(`${LEAD}\\b${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b(?![:.,]?\\d)`, 'gi');
-const DAY_MONTH_RE = new RegExp(`${LEAD}\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_WORD}(?:,?\\s+(\\d{4}))?\\b`, 'gi');
-const SLASH_RE = new RegExp(`${LEAD}(?<![\\w/.:-])(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?(?![\\w/.-])`, 'gi');
-
-const atHour = (date, hour = HOUR) => new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, 0, 0, 0);
-const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-const dayIndex = word => WEEKDAYS.findIndex(day => day.startsWith(word.toLowerCase().slice(0, 3)));
-const monthIndex = word => MONTHS.findIndex(month => month.startsWith(word.toLowerCase().slice(0, 3)));
-const titleCase = word => word[0].toUpperCase() + word.slice(1);
-
-// A real calendar day of this year, or next year's when it has passed (or is today after 9 AM).
-function upcomingDate(month, day, now, year = null) {
-  if (month < 0 || month > 11 || day < 1 || day > 31) return null;
-  const make = y => {
-    const date = new Date(y, month, day);
-    return date.getMonth() === month ? date : null;
-  };
-  if (year != null) return make(year);
-  const current = new Date(now);
-  const thisYear = make(current.getFullYear());
-  if (thisYear && atHour(thisYear).getTime() > now) return thisYear;
-  return make(current.getFullYear() + 1);
-}
-
-// The weekday's next 9 AM still ahead. from = 1 skips today ("next Friday" written on a Friday).
-function upcomingWeekday(index, now, from = 0) {
-  const today = new Date(now);
-  for (let ahead = from; ahead <= 7 + from; ahead += 1) {
-    const date = addDays(today, ahead);
-    if (date.getDay() === index && atHour(date).getTime() > now) return date;
-  }
-  return null;
-}
-
-// "before X" reminds the morning before X; if that has passed, early on the day itself.
-function reminderTime(date, before, now) {
-  if (!date) return null;
-  if (!before) return atHour(date).getTime();
-  for (const option of [atHour(addDays(date, -1)), atHour(date, 8), atHour(date)]) {
-    if (option.getTime() > now) return option.getTime();
-  }
-  return null;
-}
-
-const isBefore = word => /^before$/i.test(word || '');
-
-// Every date phrase in the text, in reading order: [{ phrase, at, index }]. at is the moment
-// the reminder fires (milliseconds), 9 AM local time on the day.
-export function findDates(text, now = Date.now()) {
-  const source = String(text || '');
-  const found = [];
-  const add = (match, phrase, at) => {
-    if (at == null || at <= now) return;
-    const end = match.index + match[0].length;
-    if (found.some(item => match.index < item.end && end > item.index)) return;
-    found.push({ phrase, at, index: match.index, end });
-  };
-  for (const match of source.matchAll(WEEKDAY_RE)) {
-    const [, trigger, word] = match;
-    const date = upcomingWeekday(dayIndex(word), now, /^next$/i.test(trigger) ? 1 : 0);
-    const shown = titleCase(WEEKDAYS[dayIndex(word)]);
-    const phrase = /^remind me/i.test(trigger) ? `on ${shown}` : `${trigger.toLowerCase()} ${shown}`;
-    add(match, phrase, reminderTime(date, isBefore(trigger), now));
-  }
-  for (const match of source.matchAll(TOMORROW_RE)) {
-    const tomorrow = addDays(new Date(now), 1);
-    add(match, match[0].toLowerCase().replace(/\s+/g, ' '), reminderTime(tomorrow, Boolean(match[1]) && /before/i.test(match[1]), now));
-  }
-  for (const match of source.matchAll(MONTH_DAY_RE)) {
-    const [, lead, word, day, year] = match;
-    const month = monthIndex(word);
-    const date = upcomingDate(month, Number(day), now, year ? Number(year) : null);
-    add(match, `${lead ? `${lead.toLowerCase()} ` : 'on '}${MONTH_SHORT[month]} ${Number(day)}${year ? `, ${year}` : ''}`, reminderTime(date, isBefore(lead), now));
-  }
-  for (const match of source.matchAll(DAY_MONTH_RE)) {
-    const [, lead, day, word, year] = match;
-    const month = monthIndex(word);
-    const date = upcomingDate(month, Number(day), now, year ? Number(year) : null);
-    add(match, `${lead ? `${lead.toLowerCase()} ` : 'on '}${MONTH_SHORT[month]} ${Number(day)}${year ? `, ${year}` : ''}`, reminderTime(date, isBefore(lead), now));
-  }
-  for (const match of source.matchAll(SLASH_RE)) {
-    const [, lead, m, d, y] = match;
-    const month = Number(m) - 1;
-    const day = Number(d);
-    // "1/2" or "3/4" with no deadline word in front reads as a fraction, not a date.
-    if (!lead && !y && month + 1 < day && day <= 9) continue;
-    const year = y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null;
-    const date = upcomingDate(month, day, now, year);
-    add(match, `${lead ? `${lead.toLowerCase()} ` : 'on '}${MONTH_SHORT[month]} ${day}`, reminderTime(date, isBefore(lead), now));
-  }
-  return found.sort((a, b) => a.index - b.index).map(({ phrase, at, index }) => ({ phrase, at, index }));
-}
-
-const clock = date => `${((date.getHours() + 11) % 12) + 1}:${String(date.getMinutes()).padStart(2, '0')} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
-
-// "Thu 9:00 AM" within the coming week, "Sat, Dec 5, 9:00 AM" further out.
-export function label(at, now = Date.now()) {
-  const date = new Date(at);
-  const days = Math.round((atHour(date, 0) - atHour(new Date(now), 0)) / DAY_MS);
-  if (days >= 0 && days < 7) return `${DAY_SHORT[date.getDay()]} ${clock(date)}`;
-  return `${DAY_SHORT[date.getDay()]}, ${MONTH_SHORT[date.getMonth()]} ${date.getDate()}, ${clock(date)}`;
-}
-
-// One writer at a time for the reminders key.
+// Page windows and the worker share this lock. Persist a claim before a Chrome side
+// effect so a second wake-up won't deliver the same occurrence again.
 let chain = Promise.resolve();
 function locked(task) {
   if (globalThis.navigator?.locks?.request) return navigator.locks.request('atlas-reminders', task);
@@ -140,47 +23,219 @@ function locked(task) {
   return run;
 }
 
-const readAll = async storage => (await storage.get(REMINDERS_KEY))[REMINDERS_KEY] || {};
+const note = error => console.warn('[Atlas reminders]', error?.message || error);
+const readAll = async storage => {
+  const saved = (await storage.get(REMINDERS_KEY))[REMINDERS_KEY];
+  return Object.assign(Object.create(null), saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {});
+};
+const save = (storage, all) => storage.set({ [REMINDERS_KEY]: all });
 const makeId = () => (globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/-/g, '').slice(0, 16);
+const validId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/.test(id) && !Object.hasOwn(Object.prototype, id) && id !== 'summary';
+const own = (object, key) => object && Object.hasOwn(object, key) ? object[key] : undefined;
+const short = (value, length) => typeof value === 'string' ? value.slice(0, length) : '';
+const timeValue = at => Number.isSafeInteger(at) && at >= -MAX_TIME && at <= MAX_TIME;
+const kindOf = record => record.kind ?? 'line';
+const pending = record => record && record.done == null && record.fired == null;
+const validWhen = (at, now) => {
+  if (!timeValue(at) || at <= now) throw new Error('Choose a reminder time in the future.');
+  return at;
+};
 
-// The waiting reminders of one Page, by line: { [blockId]: record }.
+function webUrl(value) {
+  if (typeof value !== 'string' || value.length > 4096 || !/^https?:\/\//i.test(value.trim())) return null;
+  try {
+    const url = new URL(value);
+    return url.href.length <= 4096 && /^https?:$/.test(url.protocol) && url.hostname ? url : null;
+  } catch { return null; }
+}
+
+const clearAlarm = (alarms, id) => alarms?.clear?.(ALARM_PREFIX + id);
+const arm = (alarms, id, at) => alarms?.create(ALARM_PREFIX + id, { when: at });
+const clearNotice = (api, id) => api.notifications?.clear?.(ALARM_PREFIX + id);
+
+// Keep the Page's existing storage/alarms entry points. It passes the chosen phrase
+// and timestamp, not a repeat rule, so recover that rule from the same date hit.
 export async function remindersFor(storage, pageId) {
   const out = {};
   for (const record of Object.values(await readAll(storage))) {
-    if (record.pageId === pageId && !record.fired) out[record.blockId] = record;
+    if (pending(record) && kindOf(record) === 'line' && record.pageId === pageId && validId(record.blockId)) out[record.blockId] = record;
   }
   return out;
 }
 
-// Sets the reminder for one line, replacing any earlier one for the same line.
-export function setReminder(storage, alarms, { pageId, blockId, text, phrase, at }, { now = Date.now() } = {}) {
-  if (typeof pageId !== 'string' || typeof blockId !== 'string') throw new Error('A reminder needs a page and a line.');
-  if (!Number.isFinite(at) || at <= now) throw new Error('That time has already passed.');
+function anchored(repeat, at, resetClock = false) {
+  const date = new Date(at);
+  const { every, n } = repeat;
+  return {
+    every, n,
+    ...(every === 'month' && { monthday: (resetClock ? undefined : repeat.monthday) ?? date.getDate() }),
+    ...(every === 'week' && { weekday: (resetClock ? undefined : repeat.weekday) ?? date.getDay() }),
+    hour: (resetClock ? undefined : repeat.hour) ?? date.getHours(),
+    minute: (resetClock ? undefined : repeat.minute) ?? date.getMinutes(),
+    anchor: at
+  };
+}
+
+export function setReminder(storage, alarms, args, { now = Date.now() } = {}) {
+  const [pageId, blockId] = ['pageId', 'blockId'].map(key => own(args, key));
+  if (!validId(pageId) || !validId(blockId)) throw new Error('A reminder needs a page and a line.');
+  const at = validWhen(own(args, 'at'), now);
+  const text = short(own(args, 'text'), 500);
+  const phrase = short(own(args, 'phrase'), 80);
+  // A chip painted before midnight may still carry yesterday's weekly anchor.
+  const repeatAt = reference => findDates(phrase, reference).find(hit => hit.repeat && hit.at === at)?.repeat;
+  const repeat = /^every\b/i.test(phrase) && (repeatAt(now) || repeatAt(at - 1));
   return locked(async () => {
     const all = await readAll(storage);
+    const replaced = [];
     for (const [id, record] of Object.entries(all)) {
-      if (record.pageId === pageId && record.blockId === blockId && !record.fired) {
+      if (pending(record) && kindOf(record) === 'line' && record.pageId === pageId && record.blockId === blockId) {
         delete all[id];
-        await alarms.clear(ALARM_PREFIX + id);
+        replaced.push(id);
       }
     }
-    const record = { id: makeId(), pageId, blockId, text: String(text || '').slice(0, 500), phrase: String(phrase || '').slice(0, 80), at, createdAt: now };
+    const record = { id: makeId(), kind: 'line', pageId, blockId, text, phrase, at, createdAt: now };
+    if (repeat) record.repeat = anchored(repeat, at);
     all[record.id] = record;
-    await storage.set({ [REMINDERS_KEY]: all });
-    await alarms.create(ALARM_PREFIX + record.id, { when: at });
+    await save(storage, all);
+    for (const id of replaced) await clearAlarm(alarms, id);
+    await arm(alarms, record.id, at);
     return record;
   });
 }
 
 export function clearReminder(storage, alarms, id) {
+  return erase(storage, alarms, id);
+}
+
+async function erase(storage, alarms, id, api) {
+  if (!validId(id)) return false;
   return locked(async () => {
     const all = await readAll(storage);
-    await alarms.clear(ALARM_PREFIX + id);
     if (!all[id]) return false;
     delete all[id];
-    await storage.set({ [REMINDERS_KEY]: all });
+    await save(storage, all);
+    await clearAlarm(alarms, id);
+    if (api) await clearNotice(api, id);
     return true;
   });
+}
+
+// Add only known fields. An address is rejected rather than truncated to a different
+// destination; the matching host is always derived from that address.
+async function insert(api, fields) {
+  return locked(async () => {
+    const storage = api.storage.local;
+    const all = await readAll(storage);
+    const record = { id: makeId(), ...fields, createdAt: Date.now() };
+    all[record.id] = record;
+    await save(storage, all);
+    if (record.at !== null) await arm(api.alarms, record.id, record.at);
+    return record;
+  });
+}
+
+export async function addTab(args, api = globalThis.chrome) {
+  const url = webUrl(own(args, 'url'));
+  if (!url) throw new Error('A tab reminder needs a valid web address.');
+  const projectId = own(args, 'projectId');
+  if (projectId != null && !validId(projectId)) throw new Error('That project ID is not valid.');
+  const title = short(own(args, 'title'), 200);
+  const why = short(own(args, 'why'), 200);
+  return insert(api, { kind: 'tab', url: url.href, host: bareHost(url.hostname), title, why, text: why || title, phrase: '',
+    ...(projectId && { projectId }), at: validWhen(own(args, 'at'), Date.now()) });
+}
+
+export async function addSite(args, api = globalThis.chrome) {
+  const url = webUrl(own(args, 'url'));
+  if (!url) throw new Error('A site reminder needs a valid web address.');
+  const scope = own(args, 'scope');
+  if (scope !== 'site' && scope !== 'page') throw new Error('Choose a site or a page.');
+  const text = short(own(args, 'text'), 500).trim();
+  if (!text) throw new Error('Write what to remember on this site.');
+  return insert(api, { kind: 'site', url: url.href, host: bareHost(url.hostname), scope, text, phrase: '', at: null });
+}
+
+// Finishing a series advances from its scheduled occurrence, not from when it was
+// opened, snoozed, or marked done. Rescheduling explicitly sets a new anchor.
+export function done(id, api = globalThis.chrome) { return changeTime(api, id, 'done'); }
+export function snooze(id, until, api = globalThis.chrome) { return changeTime(api, id, 'snooze', until); }
+export function reschedule(id, at, api = globalThis.chrome) { return changeTime(api, id, 'reschedule', at); }
+export function remove(id, api = globalThis.chrome) { return erase(api.storage.local, api.alarms, id, api); }
+
+async function changeTime(api, id, action, when, fromNotice = false) {
+  if (!validId(id)) return false;
+  const now = Date.now();
+  if (action !== 'done') validWhen(when, now);
+  return locked(async () => {
+    const storage = api.storage.local;
+    const all = await readAll(storage);
+    const current = all[id];
+    if (!pending(current) || (fromNotice && current.due == null)) return false;
+    const { due, opened, ...record } = current;
+    if (action === 'done') {
+      if (record.repeat) {
+        const at = nextRepeat(record.repeat.anchor ?? record.at, record.repeat, now);
+        if (!timeValue(at)) throw new Error('The next reminder time is out of range.');
+        record.repeat = anchored(record.repeat, at);
+        record.at = at;
+      } else record.done = now;
+    } else {
+      if (record.repeat) record.repeat = action === 'reschedule'
+        ? anchored(record.repeat, when, true)
+        : anchored(record.repeat, record.repeat.anchor ?? record.at);
+      record.at = when;
+    }
+    all[id] = record;
+    await save(storage, all);
+    await clearAlarm(api.alarms, id);
+    if (record.done == null && kindOf(record) !== 'site') await arm(api.alarms, id, record.at);
+    await clearNotice(api, id);
+    return true;
+  });
+}
+
+// Read the live and trash rows together so a reminder does not mistake a paused Page
+// for a permanently deleted one. A restored overdue reminder enters the next batch.
+async function pageRows(storage, records, trash = false) {
+  const ids = new Set(records.filter(record => kindOf(record) === 'line' && typeof record.pageId === 'string').map(record => record.pageId));
+  const keys = [...ids].flatMap(id => trash ? [PAGE_PREFIX + id, TRASH_PREFIX + id] : [PAGE_PREFIX + id]);
+  return keys.length ? storage.get(keys) : {};
+}
+
+const byTime = (a, b) => a.at - b.at || a.createdAt - b.createdAt || String(a.id).localeCompare(String(b.id));
+
+export async function list(storage, { now = Date.now() } = {}) {
+  const records = Object.values(await readAll(storage)).filter(pending).sort(byTime);
+  const rows = await pageRows(storage, records);
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const buckets = { overdue: [], today: [], later: [], waitingOnSite: [] };
+  for (const record of records) {
+    const kind = kindOf(record);
+    if (kind === 'line' && !rows[PAGE_PREFIX + record.pageId]) continue;
+    if (kind === 'site') buckets.waitingOnSite.push(record);
+    else if (record.due != null || record.at <= now) buckets.overdue.push(record);
+    else if (record.at < +midnight) buckets.today.push(record);
+    else buckets.later.push(record);
+  }
+  return buckets;
+}
+
+const exactPage = url => `${url.origin}${url.pathname}${url.search}`;
+
+export async function dueForSite(storage, url) {
+  const page = webUrl(url);
+  if (!page) return [];
+  const host = bareHost(page.hostname);
+  const names = new Set([host, ...siteNames(host)]);
+  const now = Date.now();
+  return Object.values(await readAll(storage)).filter(record => {
+    if (!pending(record) || kindOf(record) !== 'site' || (record.at !== null && record.at > now)) return false;
+    const saved = webUrl(record.url);
+    if (!saved) return false;
+    return record.scope === 'page' ? exactPage(saved) === exactPage(page) : names.has(bareHost(saved.hostname));
+  }).sort(byTime);
 }
 
 const runsText = runs => (runs || []).map(run => run.text || '').join('');
@@ -192,73 +247,163 @@ function blockText(block) {
   return '';
 }
 
-async function fireReminder(api, id) {
-  const storage = api.storage.local;
-  const record = (await readAll(storage))[id];
-  if (!record || record.fired) return;
-  const key = PAGE_PREFIX + record.pageId;
-  const doc = (await storage.get(key))[key];
-  if (!doc) { await clearReminder(storage, api.alarms, id); return; }
-  const live = blockText((doc.blocks || []).find(block => block.id === record.blockId)).trim();
-  await api.notifications.create(ALARM_PREFIX + id, {
-    type: 'basic',
-    iconUrl: api.runtime.getURL('icons/atlas-128.png'),
-    title: (live || record.text || 'Reminder').slice(0, 120),
-    message: `You asked to be reminded ${record.phrase}. From ${doc.title || 'Untitled'}.`,
-    priority: 2
-  });
-  await locked(async () => {
+// Claim all reminders due in this wake, not just the alarm that happened to wake us.
+// This also makes missed alarms behave the same on restart and after system sleep.
+async function claimDue(api) {
+  return locked(async () => {
+    const storage = api.storage.local;
     const all = await readAll(storage);
-    if (!all[id]) return;
-    all[id] = { ...all[id], fired: Date.now() };
-    await storage.set({ [REMINDERS_KEY]: all });
-  });
-}
-
-async function openReminder(api, notificationId) {
-  const id = notificationId.slice(ALARM_PREFIX.length);
-  const record = (await readAll(api.storage.local))[id];
-  await api.notifications.clear?.(notificationId);
-  if (!record) return;
-  await api.tabs.create({ url: new URL(`chrome-extension://${api.runtime.id}/pages/page.html?id=${encodeURIComponent(record.pageId)}`).href });
-  await clearReminder(api.storage.local, api.alarms, id);
-}
-
-// Arms every waiting reminder Chrome forgot, and drops fired ones older than a month.
-async function rearm(api) {
-  const storage = api.storage.local;
-  const armed = new Set((await api.alarms.getAll()).map(alarm => alarm.name));
-  const now = Date.now();
-  await locked(async () => {
-    const all = await readAll(storage);
+    const now = Date.now();
+    const entries = Object.entries(all);
+    const rows = await pageRows(storage, entries.map(([, record]) => record).filter(pending), true);
+    const waiting = new Map();
+    const claimed = [];
     let changed = false;
-    for (const [id, record] of Object.entries(all)) {
-      if (record.fired) {
-        if (now - record.fired > FIRED_KEEP_MS) { delete all[id]; changed = true; }
-        continue;
+    for (const [id, record] of entries) {
+      if (!record || !validId(id) || id !== record.id) continue;
+      const ended = record.fired ?? record.done;
+      if (ended != null && now - ended >= FIRED_KEEP_MS) {
+        delete all[id];
+        changed = true;
       }
-      if (!armed.has(ALARM_PREFIX + id)) await api.alarms.create(ALARM_PREFIX + id, { when: Math.max(record.at, now + 1000) });
+      if (!pending(record) || kindOf(record) === 'site' || !timeValue(record.at)) continue;
+      let doc;
+      if (kindOf(record) === 'line') {
+        doc = rows[PAGE_PREFIX + record.pageId];
+        if (!doc) {
+          const trash = rows[TRASH_PREFIX + record.pageId];
+          if (trash?.kind !== 'page' || trash.doc?.id !== record.pageId) {
+            delete all[id];
+            changed = true;
+          }
+          continue;
+        }
+      } else if (kindOf(record) !== 'tab') continue;
+      if (record.due != null) continue;
+      if (record.at > now) waiting.set(ALARM_PREFIX + id, record.at);
+      else {
+        const due = { ...record, due: now };
+        all[id] = due;
+        claimed.push({ record: due, doc });
+        changed = true;
+      }
     }
-    if (changed) await storage.set({ [REMINDERS_KEY]: all });
+    if (changed) await save(storage, all);
+
+    // Reconcile after the write. A dropped alarm, or one firing just before its
+    // requested time, gets rebuilt without churning the unaffected alarms.
+    try {
+      for (const alarm of await api.alarms?.getAll?.() || []) {
+        if (!alarm.name.startsWith(ALARM_PREFIX)) continue;
+        if (!waiting.has(alarm.name)) await api.alarms.clear?.(alarm.name);
+        else if ((alarm.scheduledTime ?? alarm.when) === waiting.get(alarm.name)) waiting.delete(alarm.name);
+      }
+      for (const [name, when] of waiting) await api.alarms?.create(name, { when });
+    } catch (error) { note(error); }
+    return claimed.sort((a, b) => byTime(a.record, b.record));
   });
+}
+
+let tabOpener;
+export function setTabOpener(fn) {
+  if (fn != null && typeof fn !== 'function') throw new TypeError('The tab opener must be a function.');
+  tabOpener = fn;
+}
+
+// The project service can supply a group-aware opener. Until then only use an
+// existing normal window; never create or focus a window just to deliver a reminder.
+async function openInactive(api, { url }) {
+  const windows = (await api.windows.getAll({ windowTypes: ['normal'] })).filter(window => !window.incognito);
+  const target = windows.find(window => window.focused) || windows[0];
+  if (!target) throw new Error('No window is available for the tab reminder.');
+  return api.tabs.create({ windowId: target.id, url, active: false });
+}
+
+async function openDueTab(api, record) {
+  const url = webUrl(record.url);
+  if (!url) return;
+  const result = await (tabOpener || (args => openInactive(api, args)))({ url: url.href, projectId: record.projectId });
+  if (result === false) throw new Error('The reminder tab could not be opened.');
+  const storage = api.storage.local;
+  await locked(async () => {
+    const all = await readAll(storage);
+    const current = all[record.id];
+    if (!pending(current) || current.due !== record.due || current.at !== record.at) return;
+    all[record.id] = { ...current, opened: Date.now() };
+    await save(storage, all);
+  });
+}
+
+function noticeOptions(api, title, message) {
+  return { type: 'basic', iconUrl: api.runtime.getURL('icons/atlas-128.png'), title, message, priority: 2, requireInteraction: true };
+}
+
+async function notify(api, { record, doc }) {
+  if (!api.notifications?.create) return;
+  const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
+  const live = blockText(blocks.find(block => block?.id === record.blockId)).trim();
+  const title = (live || record.title || record.text || 'Reminder').slice(0, 120);
+  const message = doc ? `You asked to be reminded ${record.phrase}. From ${short(doc.title, 200) || 'Untitled'}.`
+    : record.why || record.url || 'This reminder is waiting in Atlas.';
+  const options = noticeOptions(api, title, message);
+  if (api.notifications.onButtonClicked?.addListener) options.buttons = [{ title: 'Snooze 1 hour' }, { title: 'Done' }];
+  await api.notifications.create(ALARM_PREFIX + record.id, options);
+}
+
+async function deliver(api, claimed) {
+  const tabs = claimed.filter(({ record }) => kindOf(record) === 'tab');
+  if (tabs.length === 1) {
+    try { await openDueTab(api, tabs[0].record); } catch (error) { note(error); }
+  }
+  for (const item of claimed.slice(0, 3)) {
+    try { await notify(api, item); } catch (error) { note(error); }
+  }
+  if (claimed.length > 3 && api.notifications?.create) {
+    try { await api.notifications.create(SUMMARY_ID, noticeOptions(api, 'Atlas reminders', `${claimed.length - 3} reminders are waiting in Atlas`)); }
+    catch (error) { note(error); }
+  }
+}
+
+export async function rearm(api = globalThis.chrome) {
+  if (!api?.storage?.local) return;
+  await deliver(api, await claimDue(api));
+}
+
+async function openReminder(api, id) {
+  const record = (await readAll(api.storage.local))[id];
+  await clearNotice(api, id);
+  if (!record || record.done != null || (record.due == null && record.fired == null)) return;
+  if (kindOf(record) === 'line' && typeof record.pageId === 'string') {
+    const page = await api.storage.local.get(PAGE_PREFIX + record.pageId);
+    if (page[PAGE_PREFIX + record.pageId]) await api.tabs.create({ url: api.runtime.getURL(`pages/page.html?id=${encodeURIComponent(record.pageId)}`) });
+  } else if (kindOf(record) === 'tab') {
+    const url = webUrl(record.url);
+    if (url && record.opened == null) await api.tabs.create({ url: url.href });
+  }
 }
 
 const started = new WeakSet();
-const quietly = promise => { promise.catch(error => console.warn('[Atlas reminders]', error?.message || error)); };
+const notificationRecordId = id => typeof id === 'string' && id.startsWith(ALARM_PREFIX) && validId(id.slice(ALARM_PREFIX.length))
+  ? id.slice(ALARM_PREFIX.length) : null;
 
-export function initRemindersBackground(api) {
-  if (!api?.alarms || !api?.notifications || started.has(api)) return false;
+export function initRemindersBackground(api = globalThis.chrome) {
+  if (!api?.alarms || !api.storage?.local || started.has(api)) return false;
   started.add(api);
   api.alarms.onAlarm.addListener(alarm => {
-    if (alarm?.name?.startsWith(ALARM_PREFIX)) quietly(fireReminder(api, alarm.name.slice(ALARM_PREFIX.length)));
+    if (notificationRecordId(alarm?.name)) return rearm(api).catch(note);
   });
-  api.notifications.onClicked.addListener(id => {
-    if (typeof id === 'string' && id.startsWith(ALARM_PREFIX)) quietly(openReminder(api, id));
+  api.notifications?.onClicked?.addListener(name => {
+    const id = notificationRecordId(name);
+    if (id) return openReminder(api, id).catch(note);
   });
-  api.notifications.onClosed?.addListener((id, byUser) => {
-    if (byUser && typeof id === 'string' && id.startsWith(ALARM_PREFIX)) quietly(clearReminder(api.storage.local, api.alarms, id.slice(ALARM_PREFIX.length)));
+  api.notifications?.onButtonClicked?.addListener((name, button) => {
+    const id = notificationRecordId(name);
+    if (!id) return;
+    if (button === 0) return changeTime(api, id, 'snooze', Date.now() + HOUR_MS, true).catch(note);
+    if (button === 1) return changeTime(api, id, 'done', undefined, true).catch(note);
   });
-  quietly(rearm(api));
+  // Dismissal is not an action on the reminder. Never register an onClosed handler.
+  void rearm(api).catch(note);
   return true;
 }
 
