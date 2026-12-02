@@ -66,6 +66,8 @@ test('the shortcut is registered as toggle-sidebar and nothing asks for the old 
     const manifest = await seed.evaluate(() => chrome.runtime.getManifest());
     assert.equal(manifest.name, 'Atlas');
     assert.ok(!manifest.permissions.includes('nativeMessaging'));
-    assert.equal(manifest.host_permissions, undefined);
+    // chrome.scripting needs explicit host access even though the declared content script already
+    // runs on the same http/https sites; without it, existing tabs cannot be reached after install.
+    assert.deepEqual(manifest.host_permissions, ['http://*/*', 'https://*/*']);
   });
 });

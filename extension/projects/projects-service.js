@@ -621,7 +621,27 @@ export function createProjectsService({
     const url = tab?.url || tab?.pendingUrl || '';
     // The sidebar is drawn on websites and on a Page in its own tab, so there the button shows or
     // hides it.
-    if (!url || /^https?:/i.test(url) || url.split(/[?#]/)[0] === api.runtime.getURL(Pages.PAGE_PATH)) return toggleSidebar();
+    if (!url || url.split(/[?#]/)[0] === api.runtime.getURL(Pages.PAGE_PATH)) return toggleSidebar();
+    if (/^https?:/i.test(url)) {
+      // Tabs already open when Atlas was installed or updated have no declared content script. A click
+      // there puts one in and always shows the sidebar; the toggle's hidden state would look broken.
+      if (api.scripting?.executeScript && Number.isInteger(tab?.id)) {
+        try {
+          const found = await api.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => Boolean(globalThis.__atlasOnPageSidebar),
+          });
+          if (found?.[0]?.result !== true) {
+            await api.scripting.executeScript({ target: { tabId: tab.id }, files: ['onpage/content.js'] });
+            await setSidebar({ shown: true });
+            return true;
+          }
+        } catch {
+          // A site Chrome keeps add-ons out of (the Web Store is one) gets the old toggle.
+        }
+      }
+      return toggleSidebar();
+    }
     // Chrome keeps add-ons off its own pages (its new tab, settings, the Web Store), and Atlas's
     // Settings, Welcome back and Import pages carry no sidebar, so there the button opens your
     // latest Page in its own tab instead, where the sidebar shows; with no Pages yet it starts one.
@@ -693,6 +713,9 @@ export function initProjectsBackground({ settle } = {}) {
   chrome.runtime.onStartup.addListener(() => { void service.startupRestore({ settle }).catch(() => {}); });
   chrome.runtime.onInstalled.addListener(details => {
     void service.syncNow().catch(() => {});
+    // Declared content scripts reach only pages loaded after an install or update; put the sidebar
+    // script into the tabs someone already had open (2026-12-01).
+    void injectIntoOpenTabs().catch(() => {});
     // Chrome loads an add-on given on the command line (--load-extension, as the Atlas Test
     // browser does) fresh on every start: it reports an install each time and never sends
     // onStartup. An install that finds projects already saved is such a start, so it gets
@@ -710,6 +733,19 @@ export function initProjectsBackground({ settle } = {}) {
   void service.syncNow().catch(() => {});
   return service;
 }
+// Chrome does not run a newly installed or updated extension's declared content scripts in tabs that
+// were already open. Injection is per tab because some pages refuse it; one failure must not keep the
+// sidebar out of every other tab.
+export async function injectIntoOpenTabs(api = chrome) {
+  if (!api.scripting?.executeScript || !api.tabs?.query) return;
+  const tabs = await api.tabs.query({});
+  await Promise.all(tabs.map(async tab => {
+    const url = tab?.url || tab?.pendingUrl || '';
+    if (!/^https?:/i.test(url) || tab.discarded || !Number.isInteger(tab.id)) return;
+    await api.scripting.executeScript({ target: { tabId: tab.id }, files: ['onpage/content.js'] }).catch(() => {});
+  }));
+}
+
 export async function narrowOldDefaults(storage = chrome.storage.local) {
   const KEY = 'atlas.sidebar';
   const ONCE = 'atlas.sidebar.layout';

@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 export const extension = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 const localPuppeteer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../node_modules/puppeteer-core');
-const puppeteerPath = process.env.ATLAS_PUPPETEER_CORE
+export const puppeteerPath = process.env.ATLAS_PUPPETEER_CORE
   || (fs.existsSync(localPuppeteer) ? localPuppeteer : '/opt/homebrew/lib/node_modules/lighthouse/node_modules/puppeteer-core');
-const chromePath = process.env.ATLAS_TEST_CHROME || path.join(os.homedir(),
+export const chromePath = process.env.ATLAS_TEST_CHROME || path.join(os.homedir(),
   '.cache/puppeteer/chrome/mac_arm-157.0.8103.50/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
 export const ready = fs.existsSync(puppeteerPath) && fs.existsSync(chromePath);
 export const skip = !ready && 'puppeteer-core or Chrome for Testing is not installed';

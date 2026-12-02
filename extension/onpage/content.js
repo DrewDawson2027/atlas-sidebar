@@ -28,7 +28,34 @@
 // the service worker. The resize handle is the only thing here that writes: it sends
 // atlas.sidebar.set { width } when a drag ends.
 (() => {
-  if (window.top !== window || globalThis.__atlasOnPageSidebar) return;
+  if (window.top !== window) return;
+  // An update orphans the old script: its element and margin stay, but its chrome.runtime is dead.
+  // A live copy injected again still has the guard and is left alone; a dead copy is replaced, and a
+  // fresh isolated world (where the guard is invisible) removes what the dead copy left behind.
+  if (globalThis.__atlasOnPageSidebar && chrome.runtime?.id) return;
+  const stale = [...document.querySelectorAll('atlas-sidebar, atlas-peek')];
+  if (stale.length) {
+    // Removing one outright does not work for a copy orphaned by an update: its mutation observer is
+    // still alive and puts its host back. Keeping it connected inside a hidden shadow tree leaves the
+    // page with one visible sidebar while the dead copy harmlessly keeps hold of its own element.
+    let retiredRoot = null;
+    for (const el of stale) {
+      if (!retiredRoot) {
+        const retired = document.createElement('atlas-retired');
+        retired.style.cssText = 'display:none !important';
+        document.documentElement.append(retired);
+        retiredRoot = retired.attachShadow({ mode: 'closed' });
+      }
+      retiredRoot.append(el);
+    }
+    document.documentElement.style.removeProperty('margin-left');
+    for (const el of document.querySelectorAll('[data-atlas-shift]')) {
+      el.removeAttribute('data-atlas-shift');
+      el.removeAttribute('data-atlas-left');
+      el.removeAttribute('data-atlas-ml');
+      el.removeAttribute('data-atlas-w');
+    }
+  }
   globalThis.__atlasOnPageSidebar = true;
   const type = document.contentType || 'text/html';
   if (!/html/i.test(type)) return; // JSON, images and plain text get no sidebar

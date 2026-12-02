@@ -26,7 +26,12 @@
     "tabGroups",
     "alarms",
     "notifications",
-    "favicon"
+    "favicon",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "content_scripts": [
     {
