@@ -292,7 +292,7 @@ async function detachFile(storage, pageId, name, entry) {
   delete files[pageId];
   delete seen[pageId];
   const ignored = (await storage.get(IGNORED_KEY))[IGNORED_KEY] || {};
-  await storage.set({ [FILES_KEY]: files, [SEEN_KEY]: seen, [IGNORED_KEY]: { ...ignored, [name.toLowerCase()]: { hash: entry.hash, ...entry.stat } } });
+  await storage.set({ [FILES_KEY]: files, [SEEN_KEY]: seen, [IGNORED_KEY]: { ...ignored, [name.toLowerCase()]: { hash: entry.hash, ...entry.stat, from: pageId } } });
 }
 
 // Where a Page stood when it and its file last agreed: its revision, which every saved change
@@ -322,7 +322,14 @@ async function writePageNow(dir, storage, given, runtime) {
   if (before && record && !changedSince(doc, record)) return before;
 
   let current = before ? await readEntry(dir, before) : null;
-  if (current && record?.hash && current.hash !== record.hash) {
+  if (record && !record.hash) {
+    // A record from 0.4.1 (no hash, no owner): its size and time say whether the file changed
+    // since Atlas wrote it, and 0.4.1 could not tell Atlas's own files from imported ones, so
+    // every such file is treated as the user's (kept by name, rewritten only when carried whole).
+    if (current && !sameStat(record, current.stat)) record = { ...record, hash: '', outside: true };
+    record = { ...record, own: false };
+  }
+  if (current && record && (record.outside || (record.hash && current.hash !== record.hash))) {
     // BLD-97: the file changed outside Atlas since Atlas last saw it, and the Page changed too.
     // The file is not overwritten: it becomes its own "(from folder)" Page, and this Page gets
     // a new file of its own below.
@@ -540,6 +547,15 @@ async function scanNow(dir, storage, runtime) {
       const text = await file.text();
       const hash = await digest(text);
       if (skip?.hash === hash) continue;
+      if (skip?.from && await Store.read(storage, skip.from)) {
+        // The user's own file that a Page let go of when it was edited in Atlas: that Page lives
+        // on with its own file, so edits made here stay in this file and are not brought in as
+        // yet another Page each time.
+        ignored[lower] = { ...skip, hash, ...stat };
+        await storage.set({ [IGNORED_KEY]: ignored });
+        result.unchanged += 1;
+        continue;
+      }
       const resolved = await resolveFolderImages(dir, text);
       const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
       twins ||= await unmappedTwins(storage, files);
@@ -572,10 +588,14 @@ async function scanNow(dir, storage, runtime) {
       const doc = await Store.read(storage, pageId);
       const text = await file.text();
       const hash = await digest(text);
-      const own = record?.own !== false;
+      const own = record?.own === true;
       const rendered = doc ? await digest((await renderPage(storage, doc)).markdown) : '';
-      if (!doc || rendered === hash || stat.lastModified <= (doc.updatedAt || 0)) {
-        await saveRecord(storage, pageId, name, { ...stat, hash, ...(rendered === hash ? inStep(doc) : { time: 0, rev: -1 }), own });
+      // The file is as 0.4.1 last wrote or saw it: in step, even where 0.4.2 renders it a little
+      // differently, so the upgrade itself never edits a Page.
+      const untouched = sameStat(record, stat);
+      if (!doc || rendered === hash || untouched || stat.lastModified <= (doc.updatedAt || 0)) {
+        const caughtUp = doc && (rendered === hash || (untouched && (doc.updatedAt || 0) <= (record?.time || 0)));
+        await saveRecord(storage, pageId, name, { ...stat, hash, ...(caughtUp ? inStep(doc) : { time: 0, rev: -1 }), own });
         ({ files, seen } = await records(storage));
         result.unchanged += 1;
         continue;
@@ -596,7 +616,10 @@ async function scanNow(dir, storage, runtime) {
     }
     const resolved = await resolveFolderImages(dir, text);
     const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
-    if (!changedSince(doc, record) && await mergeInto(storage, runtime, doc, resolved, parsed, { hash, stat, record })) {
+    // An edit Atlas could not write back as it stands (front matter, nested lists...) leaves the
+    // file the user's from then on, so a later Atlas edit never overwrites it (see writePageNow).
+    const own = record.own !== false && carriesWhole(text, name);
+    if (!changedSince(doc, record) && await mergeInto(storage, runtime, doc, resolved, parsed, { hash, stat, record: { ...record, own } })) {
       result.updated += 1;
     } else {
       await importCopy(dir, storage, runtime, { name, entry: { text, hash, stat }, from: pageId });

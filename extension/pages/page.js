@@ -261,7 +261,11 @@ function holdEdits() {
   try {
     if (!keeper.port) {
       keeper.port = chrome.runtime.connect({ name: 'atlas.page.keeper' });
-      keeper.port.onDisconnect.addListener(() => { keeper.port = null; keeper.held = false; });
+      keeper.port.onDisconnect.addListener(() => {
+        keeper.port = null; keeper.held = false;
+        // The service worker went idle with words still unsaved: hand them over again.
+        if (editsNow().length) setTimeout(holdEdits, 250);
+      });
     }
     keeper.port.postMessage({ pageId: state.id, edits });
     keeper.held = edits.length > 0;
