@@ -23,14 +23,11 @@
 //      they are still the whole reason the page scrolls sideways, the same stylesheet clips sideways
 //      overflow on <body> (BLD-61). A page with its own wide content still scrolls sideways, and the
 //      rule loses to any body rule of the site's.
-//   5. Where a site runs past the right edge beside Atlas and did not at the full window, its readable
-//      stylesheets' width media queries are raised by the sidebar width so it picks the layout for the
-//      room it has (BLD-105, fitMedia()). The raise is kept only if less then runs past the edge and the
-//      site's heading is not pushed down by panels its scripts would have tucked away (BLD-107); it is
-//      put back when Atlas hides.
-//   6. A box that still runs past the right edge (a table, an ad frame, or a column with a minimum
-//      width, laid out for the whole window) is scaled down to end at the window's edge, never below
-//      ZOOM_MIN (data-atlas-zoom). A dialog centred on the window is centred beside Atlas (BLD-107).
+//   5. Only where a site hides its sideways overflow and would otherwise lose content past the right
+//      edge (CNN), its readable stylesheets' width media queries are raised by the sidebar width so
+//      it picks the layout for the room it has, and put back when Atlas hides (BLD-105, fitMedia()) or
+//      when that did not help (BLD-107, tryRaise()).
+//   6. A dialog or banner the site centres on the window is centred in the room beside Atlas (BLD-107).
 // It never reads or edits the site's content, and restyles only as above. Everything the sidebar
 // shows lives inside the iframe, which the site cannot see into.
 //
@@ -67,13 +64,11 @@
       el.removeAttribute('data-atlas-left');
       el.removeAttribute('data-atlas-ml');
       el.removeAttribute('data-atlas-w');
-      el.removeAttribute('data-atlas-zin');
     }
     // Its narrowed boxes too: this copy's rules would otherwise apply to them at the old copy's widths.
-    for (const el of document.querySelectorAll('[data-atlas-wide], [data-atlas-fit], [data-atlas-zoom]')) {
+    for (const el of document.querySelectorAll('[data-atlas-wide], [data-atlas-fit]')) {
       el.removeAttribute('data-atlas-wide');
       el.removeAttribute('data-atlas-fit');
-      el.removeAttribute('data-atlas-zoom');
     }
   }
   const type = document.contentType || 'text/html';
@@ -126,10 +121,12 @@
   const SHIFT_ML = 'data-atlas-ml';
   const SHIFT_W = 'data-atlas-w';
   const FIT = 'data-atlas-fit';
-  const ZOOM = 'data-atlas-zoom';
-  const ZIN = 'data-atlas-zin'; // on a moved bar inside a scaled box: the scale its move is divided by
-  const unmark = el => { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); el.removeAttribute(SHIFT_ML); el.removeAttribute(SHIFT_W); el.removeAttribute(ZIN); };
+  const unmark = el => { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); el.removeAttribute(SHIFT_ML); el.removeAttribute(SHIFT_W); };
   const unfit = el => { el.removeAttribute(FIT); fitted.delete(el); };
+  // The window's width without its scrollbar, and how wide the page scrolls. On a page with no doctype
+  // (BackCompat) body has these; <html>'s own are the page's, already narrowed by Atlas's margin.
+  const view = () => (document.compatMode === 'BackCompat' && document.body) || document.documentElement;
+  const viewWidth = () => view().clientWidth;
   const EDGE = 24; // px: how far from the left edge a panel can sit and still count as pinned to it
 
   function normalize(value) {
@@ -274,6 +271,7 @@
       if (empty) continue; // shown but has no size of its own: nothing to move
       if (applied > 0 && target.isConnected) { mark(target); any = true; }
     }
+    if (centresNew) shiftRules(applied);
     if (any) fit();
   });
 
@@ -322,25 +320,12 @@
     if (!Number.isFinite(left)) return; // placed from the right edge, so it never starts under the sidebar
     const r = el.getBoundingClientRect(); // where it is drawn, transforms included
     if (!r.width && !r.height) { watching.add(el); undrawn.observe(el); return; } // not drawn yet; marked once it shows
-    const wide = document.documentElement.clientWidth;
+    const wide = viewWidth();
     // A bar as wide as the window spans it wherever it starts. One placed where it would sit in the page
     // (left: auto) inside a box already moved over (YouTube's top bar in its app shell, checked again
     // after a class change) starts at the sidebar's edge, yet still runs past the window by its width.
     if (r.left <= applied + 1 && r.width >= wide - 2) { el.setAttribute(SHIFT, 'span'); return; }
-    // A dialog or banner centred on the window (CNN's consent box, whose script sets left from the
-    // window's width) is centred in the room beside Atlas instead, and narrowed to it if it is wider.
-    // Its left, margin and width are all written, so where it lands does not depend on how the site
-    // centred it (left: 50% and a transform, inset: 0 and auto margins, or a script's left).
-    if (s.position === 'fixed' && r.width < wide - 2 && Math.abs(r.left + r.right - wide) <= 2 && el.offsetWidth) {
-      const room = wide - applied;
-      const width = Math.min(el.offsetWidth, room);
-      const target = applied + (room - width) / 2;
-      el.setAttribute(SHIFT_LEFT, `${Math.round((left + target - r.left) * 100) / 100}px`);
-      el.setAttribute(SHIFT_ML, s.marginLeft);
-      el.setAttribute(SHIFT_W, `${width}px`);
-      el.setAttribute(SHIFT, 'center');
-      return;
-    }
+    if (centred(el, s, r, left, wide)) return;
     if (r.left >= applied) return;
     if (r.left <= 1 && r.right >= wide - 2) { el.setAttribute(SHIFT, 'span'); return; }
     // A menu, tooltip or popover that a script placed next to its button (inline left or transform
@@ -353,22 +338,59 @@
     el.setAttribute(SHIFT, 'move');
   }
 
+  // A dialog or banner centred on the window (CNN's consent box, whose script works left out from the
+  // window's width) is centred in the room beside Atlas. Its width stays its own, so it can still grow,
+  // up to the room; only its left moves, and its own transform or margins keep centring it:
+  //  - placed by its left (left: 50% with a transform, a script's left): half of Atlas's width ("centre");
+  //  - held by both sides (inset: 0 with auto margins, left: 10%; right: 10%): all of it ("centre-box").
+  let centresNew = false; // one was marked since shiftRules() last wrote a rule for each
+  function centred(el, s, r, left, wide) {
+    if (s.position !== 'fixed' || r.width >= wide - 2 || Math.abs(r.left + r.right - wide) > 2) return false;
+    const css = el.computedStyleMap?.(); // the site's own values: getComputedStyle() gives pixels for auto
+    if (!css) return false;
+    const auto = name => css.get(name)?.value === 'auto';
+    if (auto('left') && !auto('right')) return false; // placed from the right edge
+    const held = !auto('left') && !auto('right') && (auto('width') || auto('margin-left'));
+    const room = wide - applied;
+    const over = el.offsetWidth > room;
+    // Wider than the room with nothing of its own to centre it: starts at the sidebar's edge.
+    const at = !held && over && s.transform === 'none' && s.translate === 'none' ? left + applied / 2 - r.left : left;
+    const max = css.get('max-width');
+    const limit = max?.value === 'none' ? Infinity : max?.unit === 'px' ? max.value : max?.unit === 'percent' ? max.value * wide / 100 : NaN;
+    if (over || limit > room) {
+      const extra = s.boxSizing === 'border-box' ? 0 : ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, p) => sum + (parseFloat(s[p]) || 0), 0);
+      el.setAttribute(SHIFT_W, `${extra}px`);
+    }
+    el.setAttribute(SHIFT_LEFT, `${Math.round(at * 100) / 100}px`);
+    el.setAttribute(SHIFT, held ? 'centre-box' : 'centre');
+    centresNew = true;
+    return true;
+  }
+  // One rule per value in use, not attr(): Chrome before 133 cannot read a length from an attribute.
+  function centreRules(px) {
+    const rules = new Set();
+    for (const el of document.querySelectorAll(`[${SHIFT}^="centre"]`)) {
+      const kind = el.getAttribute(SHIFT);
+      const at = el.getAttribute(SHIFT_LEFT);
+      const extra = el.getAttribute(SHIFT_W);
+      rules.add(`[${SHIFT}="${kind}"][${SHIFT_LEFT}="${at}"]{left:calc(${at} + ${kind === 'centre' ? px / 2 : px}px) !important}`);
+      if (extra) rules.add(`[${SHIFT}^="centre"][${SHIFT_W}="${extra}"]{max-width:calc(100% - ${px}px - ${extra}) !important}`);
+    }
+    centresNew = false;
+    return [...rules].join('');
+  }
+
   // A width change re-marks from scratch: with the markers off every element is measured where the
   // page drew it, so one moved under a wider sidebar is let go once the sidebar no longer covers it (BLD-62).
   // The rules go off too while it measures, exactly as on a fresh load. Left on, the old width's rule
   // would move a box the moment it is marked again (YouTube's app shell), and a bar placed inside it
   // (YouTube's top bar, left: auto) would be measured there and moved a second time (BLD-104).
-  // Boxes that still run past the right edge are scaled (zoomFit()) once the rules are on and before
-  // bleed(); refit() skips that while it decides whether raising the site's media queries helps, so the
-  // raise is judged on the unscaled page.
-  function remark(withBleed = true, withZoom = true) {
+  function remark(withBleed = true) {
     if (shiftCss) shiftCss.textContent = '';
     for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
     for (const el of document.querySelectorAll(`[${WIDE}]`)) unwide(el);
-    for (const el of document.querySelectorAll(`[${ZOOM}]`)) el.removeAttribute(ZOOM);
     if (document.body) scan(document.body, false);
     shiftRules(applied);
-    if (withZoom) zoomFit();
     if (withBleed && document.body) bleed(document.body);
   }
 
@@ -381,6 +403,7 @@
     for (const el of root.querySelectorAll('*')) mark(el);
     scanWindowFit(root);
     scanWide(root);
+    if (withBleed && centresNew) shiftRules(applied); // remark() writes the rules itself
     if (withBleed) bleed(root);
   }
 
@@ -437,7 +460,7 @@
       const box = bleedBox(el, edge);
       if (box) boxes.add(box);
     }
-    const wide = document.documentElement.clientWidth;
+    const wide = viewWidth();
     // A part that hangs left of the column it is placed against (Google's logo, absolute against its
     // search bar) keeps its spacing when the column moves with it, so the column is what moves.
     const by = new Map();
@@ -478,19 +501,16 @@
   //     included) run past the right edge by Atlas's width. Each is narrowed to the room right of the
   //     sidebar (data-atlas-wide). A box clipped by a narrower one (a carousel's track), moved by a
   //     transform, or pinned to the window (or inside a bar that is) is left alone.
-  //  2. Media queries, where beside Atlas more runs past the right edge than did at the full window
-  //     (CNN, with html and body overflow: hidden, lost Sign in and its right column; MDN's header ran
-  //     off the edge). Every width a stylesheet's media query tests is raised by Atlas's width, so
+  //  2. Media queries, as a last resort, only where the page would otherwise lose content: the site hides
+  //     its sideways overflow (CNN's html and body overflow: hidden) and, beside Atlas, more runs past the
+  //     right edge than did at the full window, so nobody could scroll to Sign in or the right column.
+  //     Then every width a stylesheet's media query tests is raised by Atlas's width, so
   //     (min-width: 1120px) becomes (min-width: calc(1120px + 352px)), true exactly when the site has
-  //     1120px beside Atlas, and the site picks the layout for the room it really has. A site's scripts
-  //     (innerWidth, matchMedia) still see the whole window, though: Wikipedia's keep its contents and
-  //     Appearance panels pinned, and its narrow layout then stacks them above the article. So on a page
-  //     that can still scroll sideways the raise is kept only if its heading stays where it was, and on
-  //     every page only if less then runs past the edge (BLD-107); otherwise it is put back, and not tried
-  //     again until Atlas's width or the page's stylesheets change. Only stylesheets Chrome lets a script
-  //     read (the site's own and inline ones, not another origin's) can change; each query's own text is
-  //     kept and put back when Atlas hides. Atlas's own pages are left alone.
-  //  3. What still runs past the right edge after that is scaled down (zoomFit()).
+  //     1120px beside Atlas, and the site picks the layout for the room it really has. It is a last resort
+  //     because a site's scripts (innerWidth, matchMedia) still see the whole window: Wikipedia's keep its
+  //     contents pinned in a column its narrow layout stacks on top, worse than scrolling sideways. Only
+  //     stylesheets Chrome lets a script read (the site's own and inline ones, not another origin's) can
+  //     change; each query's own text is kept and put back when Atlas hides. Atlas's own pages are left alone.
   const WIDE = 'data-atlas-wide';
   const unwide = el => el.removeAttribute(WIDE);
   const own = new WeakMap(); // MediaList -> the site's own text, to shift from and put back
@@ -501,13 +521,14 @@
   // How far the page runs past the right edge: the window's sideways overflow, or body's own when body
   // is the box that clips it (html and body both overflow: hidden).
   const overflowRight = () => {
-    const html = document.documentElement;
+    const root = view();
     const body = document.body;
-    return Math.max(0, html.scrollWidth - html.clientWidth, body ? body.scrollWidth - body.clientWidth : 0);
+    return Math.max(0, root.scrollWidth - root.clientWidth, body ? body.scrollWidth - body.clientWidth : 0);
   };
   const cuts = el => { const x = el ? getComputedStyle(el).overflowX : 'visible'; return x === 'hidden' || x === 'clip'; };
   // Measured with Atlas's own sideways clip off (apply() and flush() call it before fit() decides it).
-  const overflowsBeside = () => !OWN && !clipped && overflowRight() > natural + 1;
+  const losesContent = () => !OWN && !clipped && (cuts(document.documentElement) || cuts(document.body))
+    && overflowRight() > natural + 1;
   function raiseMedia(px) {
     if (OWN) return false;
     raised = true;
@@ -518,137 +539,30 @@
     raised = false;
     fitMedia(0);
   }
-  // Where the page's first visible heading starts, in page coordinates (null when it has none).
-  function headTop() {
-    for (const h of document.querySelectorAll('h1')) {
-      const r = h.getBoundingClientRect();
-      if (r.height) return r.top + window.scrollY;
-    }
-    return null;
-  }
-  // Raises the media queries and keeps the raise only if it helps (see above). Returns whether it did.
-  let raiseAt = -Infinity; // when a raise was last tried: late content tries at most once a second
-  let raiseLater = 0;
-  let raiseTried = ''; // Atlas's width and the stylesheet count at the last raise that did not help
+  // Raises them and keeps the raise only if less then runs past the right edge (BLD-107, review S4: a
+  // stylesheet from another origin cannot be read, so a raise may change nothing that matters). One that
+  // did not help is put back, and not tried again until Atlas's width, the window or the stylesheets
+  // change. A trial can make the page shorter for a moment, which would scroll the reader to the top, so
+  // every scroll position is put back too.
+  const RAISE_EVERY = 1000;
+  let raiseAt = -Infinity;
+  let raiseTried = '';
   function tryRaise(px) {
     const tried = `${px}:${window.innerWidth}:${document.styleSheets.length}`;
     if (OWN || raised || raiseTried === tried) return false;
     raiseAt = performance.now();
-    if (document.querySelector(`[${ZOOM}]`)) remark(true, false); // both measured on the unscaled page
     const before = overflowRight();
-    const hides = cuts(document.documentElement) || cuts(document.body);
-    const head = hides ? null : headTop();
+    const at = [];
+    for (const el of document.querySelectorAll('*')) if (el.scrollTop || el.scrollLeft) at.push([el, el.scrollLeft, el.scrollTop]);
+    let keep = false;
     if (raiseMedia(px)) {
-      remark(true, false);
-      const now = head === null ? null : headTop();
-      const pushed = now !== null && now - head > Math.max(200, window.innerHeight / 4);
-      if (overflowRight() < before - 1 && !pushed) return true;
-      raiseTried = tried;
-      lowerMedia();
-      remark(true, false);
-      return false;
-    }
-    // Nothing readable to raise (another origin's stylesheets): nothing changed, so nothing to measure.
-    raiseTried = tried;
-    raised = false;
-    return false;
-  }
-
-  // --- Boxes laid out for the whole window that still do not fit (BLD-107) -----------------
-  // A box with a minimum width (Amazon's 1000px header and page, LinkedIn's 1128px column), a fixed-size
-  // ad frame (ESPN's 1280px banner) or a table a column too narrow for it holds (Wikipedia beside its
-  // pinned Contents and Appearance panels) fits the whole window but runs past the right edge beside
-  // Atlas, and the site has no layout for the narrower room its scripts cannot see. Each such box is
-  // scaled down (CSS zoom), the way Chrome's own page zoom would fit it, so the page stops scrolling
-  // sideways and nothing is cut off: one that starts where its column does is scaled to end at the
-  // window's edge, and one centred in a slot narrower than it (ESPN's frame) to fit that slot.
-  // Only on a page that did not run past the edge at the full window, only the outermost box that runs
-  // past it (its parent ends inside the window), one at least half as wide as the room, never below
-  // ZOOM_MIN (smaller would be hard to read: such a page keeps scrolling sideways), and never a box that
-  // is pinned, inside a box Atlas pins or narrows, transformed, or clipped by an ancestor. remark() runs
-  // it with the shift rules on and before bleed(), which would otherwise move a column for a box hanging
-  // out of it.
-  const ZOOM_MIN = 0.75;
-  let zoomChecked = -Infinity;
-  let zoomLater = 0;
-  function zoomFit(now = true) {
-    if (applied <= 0 || OWN || dragging || !document.body || natural > 1) return;
-    if (!now) {
-      const t = performance.now();
-      if (t - zoomChecked < 500) {
-        if (!zoomLater) zoomLater = setTimeout(() => { zoomLater = 0; if (applied > 0 && !retired) { zoomFit(false); fit(); } }, 500 - (t - zoomChecked));
-        return;
-      }
-      zoomChecked = t;
-    }
-    // A box scaled to fit can still hold one that does not (a column, then a frame in it): a second
-    // pass, and a third, look again.
-    for (let pass = 0; pass < 3 && overflowRight() > 1; pass += 1) if (!zoomPass()) break;
-  }
-  // How much the boxes around el are already scaled.
-  const zoomOf = el => {
-    let zoom = 1;
-    for (let a = el.parentElement?.closest(`[${ZOOM}]`); a; a = a.parentElement?.closest(`[${ZOOM}]`)) zoom *= Number(a.getAttribute(ZOOM)) || 1;
-    return zoom;
-  };
-  function zoomPass() {
-    const wide = document.documentElement.clientWidth;
-    const room = wide - applied;
-    const found = [];
-    // The room a box can be scaled into, or null: from its own left edge to the window's, or, for one
-    // centred in a narrower parent, that parent's width about its centre, inside the room beside Atlas.
-    const bounds = (r, pr) => {
-      const mid = (pr.left + pr.right) / 2;
-      if (r.width > pr.width + 1 && Math.abs((r.left + r.right) / 2 - mid) <= 1) {
-        const half = Math.min(mid - Math.max(pr.left, applied), Math.min(pr.right, wide) - mid);
-        return half > 0 ? [mid - half, mid + half] : null;
-      }
-      return r.left >= applied - 1 ? [r.left, wide] : null;
-    };
-    for (const el of document.body.querySelectorAll('*')) {
-      if (el === host || el === peekEl || el.hasAttribute(ZOOM)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.right <= wide + 1 || r.width < room / 2 || r.width > window.innerWidth + 1) continue;
-      const parent = el.parentElement;
-      const pr = parent.getBoundingClientRect();
-      if (parent !== document.body && pr.right > wide + 1) continue;
-      if (found.some(([f]) => f.contains(el))) continue;
-      const s = getComputedStyle(el);
-      if (s.position === 'fixed' || (s.display === 'inline' && el.localName !== 'iframe')
-        || s.transform !== 'none' || s.translate !== 'none') continue;
-      // A column bleed() moved is in flow like any other; a pinned bar or a narrowed box is not.
-      if (el.closest(`[${SHIFT}]:not([${SHIFT}="bleed"]), [${WIDE}], [${FIT}]`)) continue;
-      // A bar Atlas moves inside it (Amazon's search suggestions, pinned under its header) is moved by a
-      // length the scale would shrink too, so it is told the scale and divides by it (ZIN). Only plain
-      // moves can; a box holding any other kind is left at its size.
-      const marked = [...el.querySelectorAll(`[${SHIFT}]`)];
-      if (marked.some(m => !/^(span|move)$/.test(m.getAttribute(SHIFT)))) continue;
-      let cut = false;
-      for (let a = parent; a && a !== document.body; a = a.parentElement) {
-        if (getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right <= wide + 1) { cut = true; break; }
-      }
-      if (cut) continue;
-      const fits = bounds(r, pr);
-      if (!fits) continue;
-      const zoom = Math.floor(((fits[1] - fits[0]) / r.width) * 1000) / 1000;
-      const outer = zoomOf(el);
-      if (zoom * outer >= ZOOM_MIN) found.push([el, zoom, marked, fits, outer]);
-    }
-    // A moved bar inside divides by every scale around it.
-    const scale = (el, zoom, marked, outer) => {
-      if (zoom === null) el.removeAttribute(ZOOM); else el.setAttribute(ZOOM, String(zoom));
-      for (const m of marked) m.setAttribute(ZIN, String((zoom ?? 1) * outer));
-    };
-    for (const [el, zoom, marked, , outer] of found) scale(el, zoom, marked, outer); // measured first, scaled after
-    // Borders and rounding do not scale exactly (a 1px border stays 1px), so each is measured again and
-    // scaled once more by what it still runs past; one that would then be too small goes back to its size.
-    for (const [el, zoom, marked, [lo, hi], outer] of found) {
-      const r = el.getBoundingClientRect();
-      if (r.right <= hi + 0.5 && r.left >= lo - 0.5) continue;
-      const again = Math.floor(zoom * ((hi - lo) / r.width) * 1000) / 1000 - 0.001;
-      scale(el, again * outer >= ZOOM_MIN ? again : null, marked, outer);
-    }
-    return found.length > 0;
+      remark();
+      keep = overflowRight() < before - 1;
+      if (!keep) { lowerMedia(); remark(); }
+    } else raised = false; // nothing readable to raise, so nothing changed
+    if (!keep) raiseTried = tried;
+    for (const [el, left, top] of at) if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
+    return keep;
   }
   const WIDTH_FEATURE = /(^|[^\w-])(min-|max-)?width\b/i;
   // Raises each width in each (feature) that tests the width. A feature already written with calc()
@@ -709,7 +623,7 @@
   // scan() for an added subtree with them on, where only boxes not yet narrowed are added.
   function scanWide(root) {
     if (applied <= 0 || OWN || !root || root.nodeType !== 1) return;
-    const wide = document.documentElement.clientWidth;
+    const wide = viewWidth();
     const lo = wide - 1;
     const hi = window.innerWidth + 1;
     const found = [];
@@ -725,8 +639,8 @@
       for (const a of chain) inside.set(a, hit);
       return hit;
     };
-    // <html> itself sized to the window (CNN's width: 100vw) starts at the margin and so runs past the
-    // right edge by all of it, which also hid from tryRaise() what raising its media queries saved.
+    // <html> itself as wide as the window (CNN's width: 100vw) starts at the margin and so runs past the
+    // right edge by all of it, which also hides from tryRaise() what raising the media queries saved.
     const html = document.documentElement;
     if (root === document.body && !html.hasAttribute(WIDE)) {
       const r = html.getBoundingClientRect();
@@ -734,7 +648,7 @@
     }
     const all = root === document.body ? root.querySelectorAll('*') : [root, ...root.querySelectorAll('*')];
     for (const el of all) {
-      if (el === host || el === peekEl || el.hasAttribute(WIDE) || el.hasAttribute(FIT) || el.hasAttribute(SHIFT) || el.hasAttribute(ZOOM)) continue;
+      if (el === host || el === peekEl || el.hasAttribute(WIDE) || el.hasAttribute(FIT) || el.hasAttribute(SHIFT)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < lo || r.width > hi || r.right <= wide + 1) continue;
       const s = getComputedStyle(el);
@@ -765,15 +679,13 @@
   const LAYER = 'atlas-sidebar-shift';
   function shiftRules(px) {
     if (!shiftCss) return;
+    // min-width in "span": CNN's consent backdrop is min-width: 100%, which kept it as wide as the window.
     shiftCss.textContent = px > 0
       ? `@layer ${LAYER}{`
-        // min-width too: CNN's consent backdrop is min-width: 100%, which kept it as wide as the window.
-        + `[${SHIFT}="span"]{left:calc(${px}px / attr(${ZIN} type(<number>), 1)) !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}`
-        + `[${SHIFT}="center"]{left:attr(${SHIFT_LEFT} type(<length>), 0px) !important;right:auto !important;margin-left:attr(${SHIFT_ML} type(<length>), 0px) !important;`
-        + `width:attr(${SHIFT_W} type(<length>), auto) !important;min-width:0 !important;max-width:none !important;box-sizing:border-box !important}`
-        + `[${ZOOM}]{zoom:attr(${ZOOM} type(<number>), 1) !important}`
+        + `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}`
+        + centreRules(px)
         + `[${FIT}]{width:calc(100vw - ${px}px) !important;min-width:0 !important}`
-        + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px / attr(${ZIN} type(<number>), 1)) !important}`
+        + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px) !important}`
         + `[${SHIFT}="bleed"][${SHIFT_LEFT}]{left:attr(${SHIFT_LEFT} type(<length>), 0px) !important;right:auto !important}`
         + `[${SHIFT}="bleed"][${SHIFT_ML}]{margin-left:attr(${SHIFT_ML} type(<length>), 0px) !important}`
         + `[${SHIFT}="bleed"][${SHIFT_W}]{width:attr(${SHIFT_W} type(<length>), auto) !important;min-width:0 !important;max-width:none !important;box-sizing:border-box !important}`
@@ -794,9 +706,9 @@
   // runs when the sidebar or the window changes size.
   let checked = 0;
   function onlyWideRunners() {
-    const edge = document.documentElement.clientWidth + 1 - window.scrollX; // page coordinates
+    const edge = viewWidth() + 1 - window.scrollX; // page coordinates
     // Sized to the window: as wide as the view, scrollbar or not. Wider ones (a 2400px table) are the page's own.
-    const lo = document.documentElement.clientWidth - 1;
+    const lo = viewWidth() - 1;
     const hi = window.innerWidth + 1;
     const runs = [];
     const inside = new Map(); // element → already clipped by an ancestor that ends inside the edge
@@ -812,7 +724,7 @@
       return hit;
     };
     for (const el of document.body.querySelectorAll('*')) { // document order: ancestors first
-      if (el.hasAttribute(SHIFT) || el.hasAttribute(FIT) || el.hasAttribute(WIDE) || el.hasAttribute(ZOOM)) continue;
+      if (el.hasAttribute(SHIFT) || el.hasAttribute(FIT) || el.hasAttribute(WIDE)) continue;
       const r = el.getBoundingClientRect();
       if (r.right <= edge || r.width === 0) continue;
       // Window-sized: the part past the edge is the margin's doing. Anything narrower past the edge,
@@ -824,7 +736,7 @@
     return runs.length > 0;
   }
   function fit(full = false) {
-    const html = document.documentElement;
+    const root = view();
     let need = false;
     if (applied > 0 && document.body) {
       if (clipped && !full) {
@@ -834,10 +746,10 @@
         need = onlyWideRunners();
       } else {
         if (clipped) { clipped = false; shiftRules(applied); }
-        const over = html.scrollWidth - html.clientWidth;
-        if (over > 0 && over <= applied + 24 && (full || html.scrollWidth !== lastWide)) {
+        const over = root.scrollWidth - root.clientWidth;
+        if (over > 0 && over <= applied + 24 && (full || root.scrollWidth !== lastWide)) {
           need = onlyWideRunners();
-          if (!need) lastWide = html.scrollWidth;
+          if (!need) lastWide = root.scrollWidth;
         }
       }
     }
@@ -861,29 +773,38 @@
     for (let a = el.parentElement; a; a = a.parentElement) if (set.has(a)) return false;
     return true;
   });
-  // A stylesheet added or grown since the last pass gets its media queries raised too, and if that
-  // changed any, the page is measured again from scratch. A CSS-in-JS library inserts rules as it
-  // renders, often every frame, so stylesheets are looked at no more than every MEDIA_EVERY ms, and a
-  // change in between is caught by one pass when that time is up (BLD-107).
+  // A CSS-in-JS library inserts rules as it renders, often every frame, so stylesheets are looked at no
+  // more than every MEDIA_EVERY ms, and content that arrives late tries a raise at most every RAISE_EVERY
+  // ms (BLD-107). What came in between is caught by one pass when the time is up.
   const MEDIA_EVERY = 300;
-  let mediaChecked = -Infinity;
-  let mediaLater = 0;
-  function mediaChanged() {
+  let mediaAt = -Infinity;
+  const timers = {};
+  function soon(name, wait, run) {
+    if (!timers[name]) timers[name] = setTimeout(() => { timers[name] = 0; run(); }, wait);
+  }
+  const nextFrame = () => { if (!queued) { queued = true; requestAnimationFrame(flush); } };
+  function mediaGrew() {
     if (!raised || dragging) return false;
-    const now = performance.now();
-    if (now - mediaChecked < MEDIA_EVERY) {
-      if (!mediaLater) {
-        mediaLater = setTimeout(() => { mediaLater = 0; if (!queued) { queued = true; requestAnimationFrame(flush); } }, MEDIA_EVERY - (now - mediaChecked));
-      }
-      return false;
-    }
-    mediaChecked = now;
+    const wait = mediaAt + MEDIA_EVERY - performance.now();
+    if (wait > 0) { soon('media', wait, nextFrame); return false; }
+    mediaAt = performance.now();
     return fitMedia(applied, false);
+  }
+  function raiseLate() {
+    if (applied <= 0 || retired || raised || dragging || !losesContent()) return false;
+    const wait = raiseAt + RAISE_EVERY - performance.now();
+    if (wait > 0) { soon('raise', wait, raiseLate); return false; }
+    const tried = raiseTried;
+    if (!tryRaise(applied) && raiseTried === tried) return false;
+    fit(true);
+    return true;
   }
   function flush() {
     queued = false;
     if (applied <= 0 || retired) { pending.clear(); changed.clear(); return; }
-    if (mediaChanged()) {
+    // A stylesheet added or grown since the last pass gets its media queries raised too, and if that
+    // changed any, the page is measured again from scratch.
+    if (mediaGrew()) {
       pending.clear();
       changed.clear();
       remark();
@@ -904,27 +825,9 @@
     }
     if (!roots.size) return;
     for (const el of outermost(roots)) scan(el);
-    // Content that arrived since (a header a script builds, an ad frame) may be what no longer fits.
-    if (fitLate()) return;
+    // Content that arrived since (a header a script builds) may be what no longer fits.
+    if (raiseLate()) return;
     fit();
-  }
-  function fitLate() {
-    if (applied <= 0 || retired || dragging || !overflowsBeside()) return false;
-    const wait = raiseAt + 1000 - performance.now();
-    if (!raised && wait > 0) {
-      if (!raiseLater) raiseLater = setTimeout(() => { raiseLater = 0; fitLate(); }, wait);
-    } else if (!raised) {
-      const tried = raiseTried;
-      if (tryRaise(applied) || raiseTried !== tried) {
-        // Raised, or tried and put back: either way the page was measured without scaling, so if it still
-        // runs past the edge it is marked again with scaling on.
-        if (overflowsBeside()) remark();
-        fit(true);
-        return true;
-      }
-    }
-    zoomFit(false);
-    return false;
   }
   const watcher = new MutationObserver(records => {
     let removed = false;
@@ -979,7 +882,6 @@
       for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
       for (const el of [...fitted]) unfit(el);
       for (const el of document.querySelectorAll(`[${WIDE}]`)) unwide(el);
-      for (const el of document.querySelectorAll(`[${ZOOM}]`)) el.removeAttribute(ZOOM);
       lowerMedia();
       return;
     }
@@ -993,19 +895,13 @@
     lastWide = -1;
     // A resize drag only moves the rules along, and scans once, when it ends.
     if (dragging) { shiftRules(px); return; }
-    refit(px);
-  }
-
-  // remark() marks against the unshifted layout, turns the rules on, then moves what bleeds. Then, if
-  // the site runs past the right edge where it did not at the full window, its media queries are raised
-  // and it is measured again (tryRaise() keeps the raise only if it helps). If it still runs past, it is
-  // marked once more with scaling on, and fit(true) decides the sideways clip afresh.
-  function refit(px) {
+    // remark() marks against the unshifted layout, turns the rules on, then moves what bleeds. Then, if
+    // the site hides content it no longer has room for, its media queries are raised and it is measured
+    // again. fit(true) decides the sideways clip afresh.
     clipped = false;
     if (raised) fitMedia(px);
-    remark(true, false);
-    if (!raised && overflowsBeside()) tryRaise(px);
-    if (overflowsBeside()) remark();
+    remark();
+    if (!raised && losesContent()) tryRaise(px);
     fit(true);
   }
 
@@ -1035,7 +931,9 @@
       dragging = false;
       grip.classList.remove('on');
       try { grip.releasePointerCapture(event.pointerId); } catch { /* already released */ }
-      refit(applied);
+      if (raised) fitMedia(applied);
+      remark();
+      fit(true);
       let saved = Promise.resolve();
       if (size !== startW) saved = chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', [key]: size }).catch(() => {});
       // A change made elsewhere during the drag (the shortcut, another tab) was skipped above: catch up now.
@@ -1118,12 +1016,7 @@
     resizeQueued = true;
     // The window may now be too narrow for the note beside the site, or wide enough again.
     // Parts placed by the window's width move with it, so they are measured again (bleed()).
-    requestAnimationFrame(() => {
-      resizeQueued = false;
-      if (current) apply(current);
-      if (applied > 0 && !dragging) refit(applied);
-      else fit(true);
-    });
+    requestAnimationFrame(() => { resizeQueued = false; if (current) apply(current); if (applied > 0 && !dragging) remark(); fit(true); });
   });
   // Watches for new or restyled elements that end up pinned under the sidebar, and puts the
   // sidebar back if a single-page site rebuilds <html>'s children.
