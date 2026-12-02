@@ -195,12 +195,16 @@ async function changeTime(api, id, action, when, fromNotice = false) {
   });
 }
 
-// Read the live and trash rows together so a reminder does not mistake a paused Page
-// for a permanently deleted one. A restored overdue reminder enters the next batch.
-async function pageRows(storage, records, trash = false) {
+// Read the live pages, and which Pages wait in Recently removed, so a reminder does not mistake a paused
+// Page for a permanently deleted one. A restored overdue reminder enters the next batch.
+async function pageRows(storage, records) {
   const ids = new Set(records.filter(record => kindOf(record) === 'line' && typeof record.pageId === 'string').map(record => record.pageId));
-  const keys = [...ids].flatMap(id => trash ? [PAGE_PREFIX + id, TRASH_PREFIX + id] : [PAGE_PREFIX + id]);
-  return keys.length ? storage.get(keys) : {};
+  return ids.size ? storage.get([...ids].map(id => PAGE_PREFIX + id)) : {};
+}
+async function trashedPages(storage) {
+  const keys = typeof storage.getKeys === 'function' ? (await storage.getKeys()).filter(key => key.startsWith(TRASH_PREFIX)) : null;
+  const rows = keys ? (keys.length ? await storage.get(keys) : {}) : await storage.get(null);
+  return new Set(Object.entries(rows).filter(([key, row]) => key.startsWith(TRASH_PREFIX) && row?.kind === 'page').map(([, row]) => row.doc?.id));
 }
 
 const byTime = (a, b) => a.at - b.at || a.createdAt - b.createdAt || String(a.id).localeCompare(String(b.id));
@@ -255,7 +259,8 @@ async function claimDue(api) {
     const all = await readAll(storage);
     const now = Date.now();
     const entries = Object.entries(all);
-    const rows = await pageRows(storage, entries.map(([, record]) => record).filter(pending), true);
+    const rows = await pageRows(storage, entries.map(([, record]) => record).filter(pending));
+    let trashed = null;
     const waiting = new Map();
     const claimed = [];
     let changed = false;
@@ -271,8 +276,8 @@ async function claimDue(api) {
       if (kindOf(record) === 'line') {
         doc = rows[PAGE_PREFIX + record.pageId];
         if (!doc) {
-          const trash = rows[TRASH_PREFIX + record.pageId];
-          if (trash?.kind !== 'page' || trash.doc?.id !== record.pageId) {
+          trashed ||= await trashedPages(storage);
+          if (!trashed.has(record.pageId)) {
             delete all[id];
             changed = true;
           }

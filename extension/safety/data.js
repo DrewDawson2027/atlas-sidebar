@@ -48,12 +48,34 @@ function cleanProjectModel(value) {
   return Projects.normalize(value);
 }
 
+const REPEATS = ['day', 'weekday', 'week', 'month', 'year'];
+const when = value => Number.isSafeInteger(value) && value > 0;
+const text = (value, length) => (typeof value === 'string' ? value.slice(0, length) : '');
+const webUrl = value => {
+  if (typeof value !== 'string' || value.length > 4096 || !/^https?:\/\//i.test(value)) return false;
+  try { return Boolean(new URL(value).hostname); } catch { return false; }
+};
+
+// Every kind of reminder: a line of a Page (the only kind before 0.5.0, saved with no kind), a tab, a site.
 function cleanReminder(id, raw) {
-  if (!validId(id) || id !== raw?.id || !validId(raw.pageId) || !validId(raw.blockId) || !Number.isFinite(raw.at) || raw.at <= 0) bad('reminders');
-  const { pageId, blockId, at, createdAt, fired } = raw;
-  return { id, pageId, blockId, text: typeof raw.text === 'string' ? raw.text.slice(0, 500) : '',
-    phrase: typeof raw.phrase === 'string' ? raw.phrase.slice(0, 80) : '', at,
-    createdAt: Number.isFinite(createdAt) ? createdAt : 0, ...(Number.isFinite(fired) && fired > 0 ? { fired } : {}) };
+  const kind = raw?.kind ?? 'line';
+  if (!validId(id) || id !== raw?.id || !['line', 'tab', 'site'].includes(kind)) bad('reminders');
+  if (kind === 'line' ? !validId(raw.pageId) || !validId(raw.blockId) : !webUrl(raw.url)) bad('reminders');
+  if (kind === 'site' ? raw.at !== null : !when(raw.at)) bad('reminders');
+  const out = { id, ...(raw.kind !== undefined && { kind }), text: text(raw.text, 500), phrase: text(raw.phrase, 80), at: raw.at,
+    createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : 0 };
+  if (kind === 'line') Object.assign(out, { pageId: raw.pageId, blockId: raw.blockId });
+  else Object.assign(out, { url: raw.url, host: new URL(raw.url).hostname.toLowerCase().replace(/^www\./, '') });
+  if (kind === 'tab') Object.assign(out, { title: text(raw.title, 200), why: text(raw.why, 200), ...(projectId(raw.projectId) && { projectId: raw.projectId }) });
+  if (kind === 'site') out.scope = raw.scope === 'page' ? 'page' : 'site';
+  for (const key of ['fired', 'due', 'done', 'opened']) if (when(raw[key])) out[key] = raw[key];
+  const r = raw.repeat;
+  if (object(r) && REPEATS.includes(r.every)) {
+    out.repeat = { every: r.every, n: Number.isInteger(r.n) && r.n > 0 && r.n <= 366 ? r.n : 1 };
+    for (const [key, max] of [['weekday', 6], ['monthday', 31], ['hour', 23], ['minute', 59]]) if (Number.isInteger(r[key]) && r[key] >= 0 && r[key] <= max) out.repeat[key] = r[key];
+    if (when(r.anchor)) out.repeat.anchor = r.anchor;
+  }
+  return out;
 }
 
 function cleanPage(value, id) {
@@ -86,7 +108,16 @@ function cleanTrash(value, id) {
   return bad('Recently removed');
 }
 
-function cleanValue(key, value) {
+// onBad decides what one unreadable reminder does: strict callers throw, the rest leave it out or as it was.
+function cleanReminders(value, onBad) {
+  const out = {};
+  for (const [id, raw] of Object.entries(value)) {
+    try { out[id] = cleanReminder(id, raw); } catch (error) { const kept = onBad(error, raw); if (kept !== undefined) out[id] = kept; }
+  }
+  return out;
+}
+
+function cleanValue(key, value, onBad) {
   if (key === 'atlas.projects') return cleanProjectModel(value);
   if (key === 'atlas.theme') {
     if (!object(value) && typeof value !== 'string') bad('theme');
@@ -100,7 +131,7 @@ function cleanValue(key, value) {
     if (value.schema !== Rail.SCHEMA_VERSION || !Array.isArray(value.items)) bad('rail');
     return Rail.normalizeModel(value);
   }
-  if (key === 'atlas.reminders') return Object.fromEntries(Object.entries(value).map(([id, reminder]) => [id, cleanReminder(id, reminder)]));
+  if (key === 'atlas.reminders') return cleanReminders(value, onBad);
   if (key.startsWith('atlas.page.')) return cleanPage(value, key.slice('atlas.page.'.length));
   if (key.startsWith('atlas.pageLast.')) {
     if (!validId(key.slice('atlas.pageLast.'.length)) || !validId(value)) bad('last line');
@@ -115,13 +146,27 @@ function cleanValue(key, value) {
   return cleanTrash(value, key.slice(TRASH_PREFIX.length));
 }
 
-export function normalizeData(data, { ignoreUnknown = false, checked = false } = {}) {
+// One damaged record must never cost a person the rest. A saved copy is this computer's own data, checked
+// by its hash, so a record that does not read goes back exactly as it was (`keep`). A backup file is from
+// outside, so a page, picture, last line, removed item or reminder that does not read is left out (`skip`)
+// and counted. Projects and the other single records still have to read, or nothing is restored.
+export function normalizeData(data, { ignoreUnknown = false, checked = false, onBadRecord = 'throw', skipped = [] } = {}) {
   if (!object(data)) bad('data');
   if (!checked) checkKeys(data);
   const out = {};
   for (const [key, value] of Object.entries(data)) {
-    if (covered(key)) out[key] = cleanValue(key, value);
-    else if (!ignoreUnknown) bad(key);
+    if (!covered(key)) { if (!ignoreUnknown) bad(key); continue; }
+    const onBad = (error, raw) => {
+      if (onBadRecord === 'keep') return raw;
+      if (onBadRecord === 'throw') throw error;
+      skipped.push(key);
+      return undefined;
+    };
+    try { out[key] = cleanValue(key, value, onBad); } catch (error) {
+      if (onBadRecord === 'skip' && exact.has(key)) throw error;
+      const kept = onBad(error, value);
+      if (kept !== undefined) out[key] = kept;
+    }
   }
   return out;
 }

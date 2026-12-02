@@ -328,12 +328,57 @@ test('backup round trip normalizes a messy dataset, covers the intended keys onl
 
 test('parseBackup refuses bad, newer or hostile input, and ignores unknown keys', () => {
   const file = (data, format = 1, app = 'atlas') => `{"app":"${app}","format":${format},"version":"0.4.1","at":1,"data":${data}}`;
-  for (const value of ['nonsense', file('[]'), file('{}', 1, 'other'), file('{"atlas.page.notes":{"id":"notes"}}'),
-    file('{"atlas.page.bad/id":{}}'), file('{"atlas.projects":null}'), file('{"atlas.prefs":{"constructor":{"prototype":{"polluted":1}}}}'),
-    file('{"__proto__":{"polluted":1}}'), file('{"atlas.page.__proto__":{}}')]) assert.throws(() => Backup.parseBackup(value));
+  for (const value of ['nonsense', file('[]'), file('{}', 1, 'other'), file('{"atlas.projects":null}'), file('{"atlas.prefs":{"constructor":{"prototype":{"polluted":1}}}}'),
+    file('{"__proto__":{"polluted":1}}')]) assert.throws(() => Backup.parseBackup(value));
   assert.throws(() => Backup.parseBackup(file('{}', 2)), /newer/i);
   assert.deepEqual(Backup.parseBackup(file('{"atlas.pageFiles":{},"unknown":42}')).data, {});
   assert.equal({}.polluted, undefined);
+  // One record that does not read is left out and counted; it never costs the rest of the file.
+  const good = JSON.stringify(blank('good'));
+  const parsed = Backup.parseBackup(file(`{"atlas.page.good":${good},"atlas.page.notes":{"id":"notes"},"atlas.page.bad/id":{},"atlas.page.__proto__":{},"atlas.reminders":{"x":{"id":"x"}}}`));
+  assert.deepEqual(Object.keys(parsed.data).sort(), ['atlas.page.good', 'atlas.reminders']);
+  assert.deepEqual(parsed.data['atlas.reminders'], {});
+  assert.equal(parsed.skipped, 4);
+});
+
+test('a backup with nothing in it never wipes Atlas', async () => {
+  const { storage, snapshots } = setup();
+  await Pages.create(storage, blank('keep'));
+  const empty = Backup.parseBackup('{"app":"atlas","format":1,"version":"0.5.0","at":1,"data":{"atlas.prefs":{"recall":false}}}');
+  assert.throws(() => Backup.restoreBackup(empty, { mode: 'replace', snapshots }), /nothing was changed/);
+  assert.ok(await Pages.read(storage, 'keep'));
+});
+
+test('tab, site, repeating, due and old line reminders survive a saved copy and a backup file', async () => {
+  const { api, storage, projects, snapshots } = setup();
+  await Pages.create(storage, blank('notes'));
+  const reminders = {
+    old: { id: 'old', pageId: 'notes', blockId: 'b', text: 'Old', phrase: 'tomorrow', at: 5, createdAt: 1 },
+    tab: { id: 'tab', kind: 'tab', url: 'https://a.test/x', host: 'a.test', title: 'A', why: 'Read it', text: 'Read it', phrase: '', at: 9, createdAt: 2, due: 9, opened: 10 },
+    site: { id: 'site', kind: 'site', url: 'https://b.test/', host: 'b.test', scope: 'site', text: 'Ask', phrase: '', at: null, createdAt: 3 },
+    every: { id: 'every', kind: 'line', pageId: 'notes', blockId: 'c', text: 'W', phrase: 'every Monday', at: 99, createdAt: 4,
+      repeat: { every: 'week', n: 1, weekday: 1, hour: 9, minute: 0, anchor: 99 } }
+  };
+  await storage.set({ 'atlas.reminders': reminders });
+  const copy = await snapshots.take('daily');
+  assert.ok(copy.id, 'a tab reminder does not stop the daily copy');
+  await storage.remove('atlas.reminders');
+  await snapshots.restore(copy.id);
+  assert.deepEqual((await storage.get('atlas.reminders'))['atlas.reminders'], reminders);
+  const parsed = Backup.parseBackup(JSON.stringify(await Backup.buildBackup({ api, projects })));
+  assert.deepEqual(parsed.data['atlas.reminders'], reminders);
+  assert.equal(parsed.skipped, 0);
+});
+
+test('one damaged page does not stop the daily copy, and comes back as it was', async () => {
+  const { storage, snapshots } = setup();
+  await Pages.create(storage, blank('fine'));
+  await storage.set({ 'atlas.page.odd': { id: 'someone-else', blocks: 'nope' } });
+  const copy = await snapshots.take('daily');
+  await storage.remove(['atlas.page.fine', 'atlas.page.odd']);
+  await snapshots.restore(copy.id);
+  assert.ok(await Pages.read(storage, 'fine'));
+  assert.deepEqual((await storage.get('atlas.page.odd'))['atlas.page.odd'], { id: 'someone-else', blocks: 'nope' });
 });
 
 const currentName = 'atlas-backup.json';

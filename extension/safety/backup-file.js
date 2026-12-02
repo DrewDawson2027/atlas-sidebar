@@ -30,20 +30,27 @@ function parseRecord(value) {
     throw new Error('This Atlas backup is not valid.');
   }
   checkKeys(value);
-  return { app: 'atlas', format: 1, version: value.version, at: value.at, data: normalizeData(value.data, { ignoreUnknown: true, checked: true }) };
+  const skipped = [];
+  const data = normalizeData(value.data, { ignoreUnknown: true, checked: true, onBadRecord: 'skip', skipped });
+  return { app: 'atlas', format: 1, version: value.version, at: value.at, data, skipped: skipped.length };
 }
 
 export function parseBackup(text) {
   if (typeof text !== 'string') throw new Error('Choose an Atlas backup file.');
   if (text.length > LIMIT || new Blob([text]).size > LIMIT) throw new Error('This backup is larger than 500 MB.');
   let value;
-  try { value = JSON.parse(text); } catch { throw new Error('This backup is not valid JSON.'); }
+  try { value = JSON.parse(text); } catch { throw new Error('This backup file could not be read.'); }
   return parseRecord(value);
 }
 
 export function restoreBackup(parsed, { mode, snapshots, ...options } = {}) {
   if (mode !== 'replace') throw new Error('Choose to replace Atlas data with this backup.');
-  return (snapshots || createSnapshots(options)).restoreData(parseRecord(parsed).data);
+  const { data } = parseRecord(parsed);
+  // Replacing everything with nothing is never what someone picking a backup wants.
+  if (!Object.keys(data).some(key => key.startsWith('atlas.page.')) && !Object.keys(data['atlas.projects']?.projects || {}).length) {
+    throw new Error('This backup has no projects or Pages in it, so nothing was changed.');
+  }
+  return (snapshots || createSnapshots(options)).restoreData(data);
 }
 
 const folderRequest = (indexedDB, mode, run) => transaction(indexedDB, DB, [STORE], STORE, mode, store => {

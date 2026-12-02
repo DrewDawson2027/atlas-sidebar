@@ -298,13 +298,14 @@ test('a trashed Page pauses reminders until the restoration callback; a missing 
   const f = fixture(t);
   const paused = line('paused', NOON, { pageId: 'p' });
   await f.seed(paused, line('gone', NOON, { pageId: 'q' }));
-  await f.storage.set({ 'atlas.trash.p': { kind: 'page', doc }, 'atlas.trash.q': { kind: 'page', doc: { id: 'another' } } });
+  // Recently removed rows have an id of their own, not the Page's.
+  await f.storage.set({ 'atlas.trash.row1': { kind: 'page', doc }, 'atlas.trash.row2': { kind: 'page', doc: { id: 'another' } } });
   await R.rearm(f.api);
   assert.deepEqual(await f.records(), { paused });
   assert.equal(f.shown.length, 0);
   assert.deepEqual((await R.list(f.storage)).overdue, []);
   await f.storage.set({ [pageKey]: doc });
-  await f.storage.remove('atlas.trash.p');
+  await f.storage.remove('atlas.trash.row1');
   await rearmAfterRestore(f.api);
   assert.equal(f.shown.length, 1);
   assert.equal((await f.records()).paused.due, NOON);

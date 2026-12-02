@@ -37,7 +37,7 @@ export const SEEN_ALARM = 'atlas.projects.seen';
 const PAGE_MESSAGES = new Set([
   'atlas.projects.state', 'atlas.projects.open', 'atlas.projects.create', 'atlas.projects.update',
   'atlas.projects.move', 'atlas.projects.setRestore', 'atlas.projects.remove', 'atlas.projects.close',
-  'atlas.projects.activateTab', 'atlas.projects.closeTab', 'atlas.projects.addTab', 'atlas.projects.newPage',
+  'atlas.projects.activateTab', 'atlas.projects.closeTab', 'atlas.projects.openTab', 'atlas.projects.addTab', 'atlas.projects.newPage',
   'atlas.projects.openPage', 'atlas.projects.quickNote', 'atlas.projects.restoreMany',
   'atlas.welcome.get', 'atlas.welcome.set', 'atlas.welcome.pending', 'atlas.welcome.dismiss',
   'atlas.sidebar.set',
@@ -466,6 +466,12 @@ export function createProjectsService({
       await api.windows.update(tab.windowId, { focused: true }).catch(() => {});
       return { ok: true };
     },
+    'atlas.projects.openTab': async (msg, sender) => {
+      const url = str(msg.url, 'The address');
+      if (!/^https?:\/\//i.test(url) || url.length > 4096) refuse('Atlas can only open a website.');
+      await openInProject(projectId(msg.id), url, sender);
+      return { ok: true };
+    },
     'atlas.projects.closeTab': async msg => {
       const tab = await tabInProject(msg.tabId);
       await api.tabs.remove(tab.id);
@@ -614,6 +620,23 @@ export function createProjectsService({
     });
   }
 
+  // A tab reminder coming due: its tab opens behind what the person is doing, in its project when that
+  // project is open. A closed project stays closed, so one reminder never brings back all its tabs.
+  async function openTabQuietly(url, id) {
+    const live = await readLive();
+    const groupId = id ? Number(Object.entries(live).find(([, pid]) => pid === id)?.[0]) : NaN;
+    const group = Number.isInteger(groupId) ? (await api.tabs.query({})).filter(t => t.groupId === groupId) : [];
+    if (group.some(t => (t.url || t.pendingUrl) === url)) return true;
+    const windows = group.length ? null : (await api.windows.getAll({ windowTypes: ['normal'] })).filter(w => !w.incognito);
+    const windowId = group[0]?.windowId ?? (windows.find(w => w.focused) || windows[0])?.id;
+    if (!Number.isInteger(windowId)) return false;
+    await paused_(async () => {
+      const tab = await api.tabs.create({ windowId, url, active: false });
+      if (group.length) await api.tabs.group({ tabIds: [tab.id], groupId });
+    });
+    return true;
+  }
+
   function trusted(sender, type) {
     if (!sender || sender.id !== api.runtime.id) return false;
     const fromPage = typeof sender.url === 'string' && sender.url.startsWith(extensionOrigin());
@@ -730,7 +753,7 @@ export function createProjectsService({
     }
   }
 
-  return { listen, onMessage, withLock, syncNow, syncLocked, markSeen, closedAt, scheduleSync, startupRestore, openProject, closeProject, toggleSidebar, state, readModel, readLive, handlers };
+  return { listen, onMessage, withLock, syncNow, syncLocked, markSeen, closedAt, scheduleSync, startupRestore, openProject, closeProject, openTabQuietly, toggleSidebar, state, readModel, readLive, handlers };
 }
 
 function safeIcon(url) {

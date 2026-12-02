@@ -16,7 +16,7 @@ const JOURNAL = 'restore';
 const RETAIN = { daily: 7, update: 3, 'before-restore': 3, manual: 3 };
 const dayOf = at => new Date(at).toDateString();
 const sha = /^[0-9a-f]{64}$/;
-const corrupt = () => new Error('This snapshot is damaged or incomplete.');
+const corrupt = () => new Error('This saved copy is damaged or incomplete.');
 const encoder = new TextEncoder();
 
 async function hash(text) {
@@ -80,7 +80,7 @@ export function createSnapshots({
 
   async function readSaved(id) {
     const row = validId(id) && await get(MANIFESTS, id);
-    if (!row?.ready || row.manifest?.id !== id) throw new Error('That snapshot is gone.');
+    if (!row?.ready || row.manifest?.id !== id) throw new Error('That saved copy is gone.');
     return { manifest: row.manifest, data: await readManifest(row.manifest) };
   }
 
@@ -185,7 +185,7 @@ export function createSnapshots({
   });
 
   function take(reason) {
-    if (!Object.hasOwn(RETAIN, reason)) return Promise.reject(new Error('Choose a snapshot reason.'));
+    if (!Object.hasOwn(RETAIN, reason)) return Promise.reject(new Error('Choose why this copy is saved.'));
     return exclusive(async () => {
       const { result, recovered } = await locked(async () => {
         const recovered = await recoverLocked();
@@ -200,7 +200,6 @@ export function createSnapshots({
             return { result: { skipped: 'daily' }, recovered };
           }
         }
-        if (reason !== 'before-restore') normalizeData(data);
         const result = await save(data, reason, at, rows);
         return { result, recovered };
       });
@@ -210,10 +209,10 @@ export function createSnapshots({
     });
   }
 
-  async function replace(load) {
+  async function replace(load, onBadRecord) {
     return exclusive(async () => {
       // Validate imports and verify snapshot hashes before any live storage is touched.
-      const data = normalizeData(await load());
+      const data = normalizeData(await load(), { onBadRecord });
       const before = await locked(async () => {
         await recoverLocked();
         const current = await readLiveData(storage);
@@ -243,12 +242,12 @@ export function createSnapshots({
     });
   }
 
-  const restore = id => replace(async () => (await readSaved(id)).data);
-  const restoreData = data => replace(() => data);
+  const restore = id => replace(async () => (await readSaved(id)).data, 'keep');
+  const restoreData = data => replace(() => data, 'throw');
   const read = id => exclusive(() => readSaved(id));
   const remove = id => exclusive(async () => {
     if (!validId(id)) return;
-    if ((await get(META, JOURNAL))?.id === id) throw new Error('This snapshot is needed to finish recovering your data.');
+    if ((await get(META, JOURNAL))?.id === id) throw new Error('This saved copy is needed to finish recovering your data.');
     await del(MANIFESTS, id);
     await gc();
   });

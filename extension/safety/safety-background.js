@@ -96,7 +96,10 @@ export function initSafety({ api = globalThis.chrome, projects = createProjectsS
     'atlas.trash.restore': async ({ id }) => ({ restored: await restoreTrash(id) }),
     'atlas.trash.drop': async ({ id }) => { await trashTurn(() => Trash.drop(storage, id)); return {}; },
     'atlas.safety.export': async () => ({ backup: await Backup.buildBackup(options) }),
-    'atlas.safety.import': async ({ text }) => Backup.restoreBackup(Backup.parseBackup(text), { mode: 'replace', snapshots })
+    'atlas.safety.import': async ({ text }) => {
+      const parsed = Backup.parseBackup(text);
+      return { ...await Backup.restoreBackup(parsed, { mode: 'replace', snapshots }), skipped: parsed.skipped };
+    }
   }));
   const failure = message => ({ ok: false, error: { message } });
   api.runtime.onMessage.addListener((message, sender, respond) => {
