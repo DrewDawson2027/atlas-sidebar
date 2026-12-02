@@ -14,8 +14,9 @@
 //   holds exactly what Atlas last saw (a content hash). Opening or reading a Page writes nothing.
 // - A file Atlas did not create is never renamed, moved or deleted; it keeps its name even when
 //   the Page's title changes. It is rewritten after an Atlas edit only if Atlas can carry it
-//   whole (carriesWhole); otherwise (front matter and the like) it is left as it is for good and
-//   the Page gets a file of its own.
+//   whole (carriesWhole), with its front matter, line ends and byte order mark as they were
+//   (BLD-108); otherwise (nested lists and the like) it is left as it is for good and the Page
+//   gets a file of its own. Outside edits to a file let go of that way stay in that file only.
 // - A file changed outside Atlas is never overwritten. If its Page has not changed, the edit is
 //   merged into the Page block by block (pages-folder-merge.js); otherwise, or when merging would
 //   lose what Markdown cannot carry, the file becomes a "(from folder)" Page that owns it from then
@@ -150,6 +151,11 @@ async function digest(text) {
   return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// A file's text as stored, byte order mark included (File.text() drops it), so the hash tells a
+// file with one from the same file without, and a rewrite can keep it (BLD-108). Bytes that are
+// not UTF-8 read as U+FFFD, which carriesWhole refuses.
+const fileText = async file => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await file.arrayBuffer());
+
 // A top-level file's text, hash and stat, or null when there is no such file. Any other error
 // (access lost, the file busy) is thrown, so nothing is written on a guess.
 async function readEntry(dir, name) {
@@ -160,7 +166,7 @@ async function readEntry(dir, name) {
     if (error?.name === 'NotFoundError' || error?.name === 'TypeMismatchError') return null;
     throw error;
   }
-  const text = await file.text();
+  const text = await fileText(file);
   return { text, hash: await digest(text), stat: { lastModified: file.lastModified || 0, size: file.size || 0 } };
 }
 
@@ -222,8 +228,10 @@ async function saveRecord(storage, pageId, name, record) {
 const twinKey = doc => digest(Md.toMarkdown(doc, { imageName: () => 'image' }));
 async function fileTwinKey(dir, name, text) {
   const resolved = await resolveFolderImages(dir, text);
-  return twinKey(Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) }));
+  return twinKey(parseFile(resolved.text, name));
 }
+// A file of the notes folder read as a Page, its front matter kept apart (BLD-108).
+const parseFile = (text, name) => Md.fromMarkdown(text, { title: fallbackTitle(name), frontMatter: true });
 
 // A name for a new file of this page that no other page uses and no file in the folder has, or
 // { twin } when a file under one of those names already says what the Page says.
@@ -278,11 +286,25 @@ async function adoptTwins(dir, storage) {
 }
 
 // Whether Atlas can write a user's own file back without losing anything: the text reads into a
-// Page and writes out again as the same text, line endings and the final newline aside. Front
-// matter, HTML, wikilinks, nested lists, a code fence's language and the like all fail this.
+// Page and writes out again as the same text, the final newline aside. Front matter is carried
+// (BLD-108); HTML, wikilinks, nested lists, a code fence's language and the like fail this.
+// Line ends and a byte order mark are written back as the file has them (styled, below), so they
+// must be one kind throughout: mixed or old-Mac line ends fail, as does text that is not UTF-8.
 const sameText = text => `${String(text).replace(/\r\n?/g, '\n').replace(/\n+$/, '')}\n`;
+const MIXED_ENDS = text => /\r(?!\n)/.test(text) || (text.includes('\r\n') && /(?:^|[^\r])\n/.test(text));
 export function carriesWhole(text, name = '') {
-  return sameText(Md.toMarkdown(Md.fromMarkdown(text, { title: fallbackTitle(name) }))) === sameText(text);
+  const body = String(text).replace(/^\uFEFF/, '');
+  if (MIXED_ENDS(body) || body.includes('\uFFFD')) return false;
+  return sameText(Md.toMarkdown(parseFile(body, name))) === sameText(body);
+}
+
+// The Markdown as the file it replaces stores text: its byte order mark and CRLF line ends kept.
+// Taken from the file at the moment it is rewritten (it still holds what Atlas last saw), so
+// nothing is remembered that could go stale; a new file is plain UTF-8 with "\n" (BLD-108).
+function styled(markdown, fileText) {
+  if (typeof fileText !== 'string') return markdown;
+  const ends = fileText.includes('\r\n') ? markdown.replace(/\n/g, '\r\n') : markdown;
+  return fileText.startsWith('\uFEFF') ? `\uFEFF${ends}` : ends;
 }
 
 // The Page lets go of a user's file it cannot write losslessly, in one storage write: the file is
@@ -347,8 +369,11 @@ async function writePageNow(dir, storage, given, runtime) {
       record = { ...record, lossless: carriesWhole(current.text, before) };
       await saveRecord(storage, doc.id, before, record);
     }
-    if (!record.lossless) {
-      // Front matter or anything else Atlas would drop: the file is left as it is for good, and
+    // The Page must also hold the file's front matter as its own: a Page 0.4.1 read from such a
+    // file holds it as body text instead, and written back it would turn the properties into
+    // Page text (BLD-108). Checked on every write, as merges can change either side.
+    if (!record.lossless || (doc.frontMatter || '') !== Md.frontMatterOf(current.text)) {
+      // A nested list or anything else Atlas would drop: the file is left as it is for good, and
       // this Page gets a file of its own from now on.
       await detachFile(storage, doc.id, before, current);
       ({ files, seen } = await records(storage));
@@ -362,7 +387,11 @@ async function writePageNow(dir, storage, given, runtime) {
   const own = !current || !record || record.own !== false;
   const taken = new Set(Object.entries(files).filter(([id]) => id !== doc.id).map(([, name]) => name.toLowerCase()));
   if (detached) taken.add(detached.toLowerCase());
-  const { markdown, pictures } = await renderPage(storage, doc);
+  const rendered = await renderPage(storage, doc);
+  const { pictures } = rendered;
+  // A file rewritten in place (or an Atlas file moved on a rename) keeps its line ends and byte
+  // order mark; a new file is plain.
+  const markdown = styled(rendered.markdown, current?.text);
   const hash = await digest(markdown);
   const stamp = inStep(doc);
 
@@ -463,7 +492,7 @@ function fallbackTitle(name) { return name.replace(/\.md$/i, '').trim() || 'Unti
 async function importPage(storage, runtime, { name, parsed, hash, stat, lossless, unmap = null }) {
   const id = Model.makeId('page');
   const blocks = parsed.blocks.length ? parsed.blocks : [Model.newBlock('para', { block: Model.makeId('block') })];
-  const draft = { ...Model.blankPage({ id, title: parsed.title, emoji: '' }), emoji: parsed.emoji, blocks };
+  const draft = { ...Model.blankPage({ id, title: parsed.title, emoji: '' }), emoji: parsed.emoji, frontMatter: parsed.frontMatter, blocks };
   const doc = await Store.withPageLock(async () => {
     const { doc: clean, entries } = await Images.hoistImages(storage, Model.normalizeDoc(draft));
     const now = Date.now();
@@ -492,7 +521,7 @@ async function finishImport(storage, runtime, doc) {
 // The file's version as a "(from folder)" Page that owns the file from now on.
 async function importCopy(dir, storage, runtime, { name, entry, from }) {
   const resolved = await resolveFolderImages(dir, entry.text);
-  const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
+  const parsed = parseFile(resolved.text, name);
   const title = `${parsed.title.slice(0, Model.LIMITS.title - FROM_FOLDER.length).trim()}${FROM_FOLDER}`;
   return importPage(storage, runtime, { name, parsed: { ...parsed, title }, hash: entry.hash, stat: entry.stat, lossless: carriesWhole(entry.text, name), unmap: from });
 }
@@ -507,7 +536,8 @@ async function mergeInto(storage, runtime, doc, resolved, parsed, { hash, stat, 
   let raced = false;
   const saved = await Store.mutate(storage, doc.id, current => {
     if (current.rev !== doc.rev) { raced = true; return current; }
-    return { ...current, title: parsed.title, emoji: parsed.emoji, blocks };
+    // Front matter is not a block: the file's, as it now stands, replaces the Page's (BLD-108).
+    return { ...current, title: parsed.title, emoji: parsed.emoji, frontMatter: parsed.frontMatter, blocks };
   });
   if (raced || !saved) return false;
   const { files } = await records(storage);
@@ -544,7 +574,7 @@ async function scanNow(dir, storage, runtime) {
     if (!pageId) {
       const skip = ignored[lower];
       if (skip && sameStat(skip, stat)) continue;
-      const text = await file.text();
+      const text = await fileText(file);
       const hash = await digest(text);
       if (skip?.hash === hash) continue;
       if (skip?.from && await Store.read(storage, skip.from)) {
@@ -557,7 +587,7 @@ async function scanNow(dir, storage, runtime) {
         continue;
       }
       const resolved = await resolveFolderImages(dir, text);
-      const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
+      const parsed = parseFile(resolved.text, name);
       twins ||= await unmappedTwins(storage, files);
       const key = await twinKey(parsed);
       const twin = twins.get(key);
@@ -586,10 +616,10 @@ async function scanNow(dir, storage, runtime) {
       // the same. Otherwise the newer side wins: a file changed after the Page is merged in below,
       // a Page changed after its file is written on its next save.
       const doc = await Store.read(storage, pageId);
-      const text = await file.text();
+      const text = await fileText(file);
       const hash = await digest(text);
       const own = record?.own === true;
-      const rendered = doc ? await digest((await renderPage(storage, doc)).markdown) : '';
+      const rendered = doc ? await digest(styled((await renderPage(storage, doc)).markdown, text)) : '';
       // The file is as 0.4.1 last wrote or saw it: in step, even where 0.4.2 renders it a little
       // differently, so the upgrade itself never edits a Page.
       const untouched = sameStat(record, stat);
@@ -603,7 +633,7 @@ async function scanNow(dir, storage, runtime) {
       record = { lastModified: -1, size: -1, hash: rendered, ...inStep(doc), own };
     }
     if (sameStat(record, stat)) { result.unchanged += 1; continue; }
-    const text = await file.text();
+    const text = await fileText(file);
     const hash = await digest(text);
     const doc = await Store.read(storage, pageId);
     if (hash === record.hash || !doc) {
@@ -615,7 +645,7 @@ async function scanNow(dir, storage, runtime) {
       continue;
     }
     const resolved = await resolveFolderImages(dir, text);
-    const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
+    const parsed = parseFile(resolved.text, name);
     // An edit Atlas could not write back as it stands (front matter, nested lists...) leaves the
     // file the user's from then on, so a later Atlas edit never overwrites it (see writePageNow).
     const own = record.own !== false && carriesWhole(text, name);

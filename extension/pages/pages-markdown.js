@@ -115,7 +115,10 @@ const LIST_KINDS = new Set(['bullet', 'todo']);
 // imageName names a picture's file under images/; imageHref, when given, is the whole address
 // instead (the export puts each picture in the file as a data: URL).
 export function toMarkdown(doc, { imageName = defaultImageName, imageHref = null } = {}) {
-  const out = [`# ${doc.emoji ? `${doc.emoji} ` : ''}${escapeInline(doc.title || 'Untitled')}`];
+  // Front matter the note came with goes back on top exactly as it was (BLD-108). Only whole
+  // front matter is ever written, so this cannot write half of one.
+  const front = typeof doc.frontMatter === 'string' && Model.frontMatterLength(doc.frontMatter) === doc.frontMatter.length ? doc.frontMatter : '';
+  const out = [`${front}# ${doc.emoji ? `${doc.emoji} ` : ''}${escapeInline(doc.title || 'Untitled')}`];
   let previous = null;
   for (const block of doc.blocks || []) {
     const lines = blockLines(block, imageName, imageHref);
@@ -346,12 +349,22 @@ export function paragraphChunks(paragraph) {
   return chunks;
 }
 
+// The front matter a whole file starts with, with "\n" line ends, or '' (BLD-108). One too big for
+// a Page counts as none, so it reads as text, as before, rather than being cut.
+export function frontMatterOf(text) {
+  const normalized = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const length = Model.frontMatterLength(normalized);
+  return length && length <= Model.LIMITS.frontMatter ? normalized.slice(0, length) : '';
+}
+
 // Reads the lines into blocks, at most Model.LIMITS.blocks of them. When the page fills up
 // before the text ends, cut says where: { line, lines } (0-based line where reading stopped, and
 // how many lines the text has), so the caller can say how much was kept rather than cut silently
 // (BLD-101). starts[i] is the line blocks[i] came from.
-function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
-  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+function parseBlocks(source, { firstHeadingIsTitle = true, withFrontMatter = false } = {}) {
+  // A byte order mark is how the file is stored, not text: kept, it would hide the title line.
+  const normalized = String(source || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
   const blocks = [];
   const starts = [];
   let title = '';
@@ -364,13 +377,16 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
     blocks.push(block);
     starts.push(line);
   };
+  // A whole file's front matter (BLD-108) is kept apart, as it is, and the title is the line after it.
+  const frontMatter = withFrontMatter && firstHeadingIsTitle ? frontMatterOf(normalized) : '';
+  if (frontMatter) at = frontMatter.split('\n').length - 1;
   if (firstHeadingIsTitle) {
-    const first = headingLine(lines[0] || '');
+    const first = headingLine(lines[at] || '');
     if (first && first[1] === '#') {
       const split = splitEmoji(first[2]);
       emoji = split.emoji;
       title = split.text;
-      at = 1;
+      at += 1;
     }
   }
   while (at < lines.length && cutAt < 0) {
@@ -451,21 +467,24 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
   }
   let total = lines.length;
   while (total > 0 && blank(lines[total - 1])) total -= 1;
-  return { title, emoji, blocks, starts, clipped, cut: cutAt < 0 ? null : { line: cutAt, lines: total } };
+  return { title, emoji, frontMatter, blocks, starts, clipped, cut: cutAt < 0 ? null : { line: cutAt, lines: total } };
 }
 
 // Reads Markdown back into schema-2 rich blocks. The first "# " line is the Page title; callers
 // that paste into the middle of a Page pass keepFirstHeading so it stays a heading block. Odd or
-// oversized input is clamped by the model normalizer rather than throwing.
-export function fromMarkdown(text, { title = 'Untitled', keepFirstHeading = false } = {}) {
-  const parsed = parseBlocks(text, { firstHeadingIsTitle: !keepFirstHeading });
+// oversized input is clamped by the model normalizer rather than throwing. frontMatter: true (the
+// notes folder, which writes the file back) keeps a whole file's front matter apart as
+// frontMatter, '' when there is none; other callers read it as text, as they always did.
+export function fromMarkdown(text, { title = 'Untitled', keepFirstHeading = false, frontMatter = false } = {}) {
+  const parsed = parseBlocks(text, { firstHeadingIsTitle: !keepFirstHeading, withFrontMatter: frontMatter });
   const doc = Model.normalizeDoc({
     schema: 2,
     id: Model.makeId('page'),
     rev: 0,
     title: parsed.title || title || 'Untitled',
     emoji: parsed.emoji,
-    blocks: parsed.blocks
+    blocks: parsed.blocks,
+    frontMatter: parsed.frontMatter
   });
   const blocks = doc?.blocks || [];
   // cut: the page filled up and reading stopped at a line. clipped: something inside a block
@@ -474,7 +493,7 @@ export function fromMarkdown(text, { title = 'Untitled', keepFirstHeading = fals
   const textOf = list => list.reduce((sum, block) => sum + (Array.isArray(block.runs) ? Model.runsText(block.runs).length : 0), 0);
   const clipped = parsed.clipped || blocks.length < parsed.blocks.length || textOf(blocks) < textOf(parsed.blocks);
   return {
-    title: doc?.title || 'Untitled', emoji: doc?.emoji || '', blocks,
+    title: doc?.title || 'Untitled', emoji: doc?.emoji || '', frontMatter: doc?.frontMatter || '', blocks,
     starts: blocks.length === parsed.blocks.length ? parsed.starts : null,
     cut: parsed.cut, clipped
   };

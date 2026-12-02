@@ -373,8 +373,10 @@ test('a user file with front matter is never rewritten: it stays byte for byte a
   const original = '---\ntags: [work]\n---\n# Weekly sync\n\n1. First\n2. Second\n   - nested\n';
   assert.equal(Folder.carriesWhole(original, 'meeting.md'), false);
   const { doc, name } = await editImported(dir, storage, 'meeting.md', original);
-  assert.equal(name, `meeting (${doc.id.slice(0, 6)}).md`);
+  // Named after the Page's title, which since BLD-108 is the heading under the front matter.
+  assert.equal(name, 'Weekly sync.md');
   assert.equal(await readText(dir, 'meeting.md'), original, 'the user file is untouched');
+  assert.match(await readText(dir, name), /^---\ntags: \[work\]\n---\n# Weekly sync\n/, 'the Page\'s own file carries the properties too');
   assert.match(await readText(dir, name), /typed in Atlas/);
   assert.equal((await storage.get(Folder.FILES_KEY))[Folder.FILES_KEY][doc.id], name);
   const Store = await import('../extension/pages/pages-store.js');
@@ -384,6 +386,79 @@ test('a user file with front matter is never rewritten: it stays byte for byte a
   const later = await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
   assert.equal(later.added + later.updated + later.conflicts, 0, 'the left-alone file is not imported again');
   assert.equal((await allPages(storage)).length, 1);
+});
+
+// BLD-108: front matter is kept on the Page and written back, so a note whose only extra is its
+// properties stays two-way; a file keeps its own line ends and byte order mark when rewritten.
+test('a user file whose only extra is front matter stays two-way, properties and all (BLD-108)', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const original = '---\ntags: [work]\naliases: [sync]\n---\n# Weekly sync\n\nfirst line\n';
+  assert.equal(Folder.carriesWhole(original, 'meeting.md'), true);
+  const { doc, name } = await editImported(dir, storage, 'meeting.md', original);
+  assert.equal(name, 'meeting.md', 'rewritten in place, no second file');
+  assert.deepEqual([...dir.entries.keys()], ['meeting.md']);
+  assert.equal(await readText(dir, 'meeting.md'), `${original}\ntyped in Atlas\n`);
+  assert.equal(doc.title, 'Weekly sync');
+  assert.deepEqual(doc.blocks.map(block => block.kind), ['para', 'para'], 'no divider, property line or second title in the Page');
+  assert.equal(doc.frontMatter, '---\ntags: [work]\naliases: [sync]\n---\n');
+
+  // An outside edit to the properties alone merges in, and every block keeps its id.
+  const ids = doc.blocks.map(block => block.id);
+  putFile(dir, 'meeting.md', (await readText(dir, 'meeting.md')).replace('tags: [work]', 'tags: [work, done]'), 9000);
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).updated, 1);
+  const merged = await scanPage(storage, doc.id);
+  assert.equal(merged.frontMatter, '---\ntags: [work, done]\naliases: [sync]\n---\n');
+  assert.deepEqual(merged.blocks.map(block => block.id), ids);
+  // The next Atlas edit writes the new properties back with it.
+  const Store = await import('../extension/pages/pages-store.js');
+  const again = await Store.mutate(storage, doc.id, current => ({ ...current, blocks: [...current.blocks, { id: 'more', kind: 'para', runs: [{ text: 'and more' }] }] }));
+  assert.equal(await Folder.writePage(dir, storage, again), 'meeting.md');
+  assert.equal(await readText(dir, 'meeting.md'), '---\ntags: [work, done]\naliases: [sync]\n---\n# Weekly sync\n\nfirst line\n\ntyped in Atlas\n\nand more\n');
+  assert.equal((await allPages(storage)).length, 1);
+});
+
+const rawBytes = async (dir, name) => [...new Uint8Array(await new Blob(dir.entries.get(name).data).arrayBuffer())];
+const utf8 = text => [...new TextEncoder().encode(text)];
+
+test('a user file with CRLF line ends or a byte order mark keeps them when Atlas rewrites it (BLD-108)', async () => {
+  const files = [
+    ['CRLF', '# Plain note\r\n\r\nsome words\r\n'],
+    ['BOM', '\uFEFF# Plain note\n\nsome words\n'],
+    ['BOM, CRLF and front matter', '\uFEFF---\r\ntags: [x]\r\n---\r\n# Plain note\r\n\r\nsome words\r\n']
+  ];
+  for (const [label, text] of files) {
+    const storage = createFakeChrome().storage.local;
+    const dir = memoryDir();
+    const { doc, name } = await editImported(dir, storage, 'plain.md', text);
+    assert.equal(name, 'plain.md', label);
+    assert.equal(doc.title, 'Plain note', label);
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    assert.deepEqual(await rawBytes(dir, 'plain.md'), utf8(`${text}${eol}typed in Atlas${eol}`), `${label}: same line ends and byte order mark`);
+    const later = await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+    assert.equal(later.added + later.updated + later.conflicts, 0, `${label}: what Atlas wrote reads back in step`);
+    const Store = await import('../extension/pages/pages-store.js');
+    const again = await Store.mutate(storage, doc.id, current => ({ ...current, blocks: [...current.blocks, { id: 'more', kind: 'para', runs: [{ text: 'and more' }] }] }));
+    assert.equal(await Folder.writePage(dir, storage, again), 'plain.md');
+    assert.deepEqual(await rawBytes(dir, 'plain.md'), utf8(`${text}${eol}typed in Atlas${eol}${eol}and more${eol}`), `${label}: kept on every later write`);
+  }
+});
+
+test('a user file Atlas cannot write back in its own bytes is left byte for byte: mixed line ends, not UTF-8 (BLD-108)', async () => {
+  const latin1 = new Uint8Array([...'# Caf'].map(char => char.charCodeAt(0)).concat([0xe9], [...'\n\nsome words\n'].map(char => char.charCodeAt(0))));
+  const mixed = '# Plain note\r\n\r\nsome words\nmore words\r\n';
+  assert.equal(Folder.carriesWhole(mixed, 'plain.md'), false, 'mixed line ends cannot be written back as they are');
+  assert.equal(Folder.carriesWhole('# Old Mac\r\rwords\r', 'plain.md'), false);
+  for (const [label, data] of [['mixed line ends', mixed], ['Latin-1 bytes', latin1]]) {
+    const storage = createFakeChrome().storage.local;
+    const dir = memoryDir();
+    const before = [...new Uint8Array(await new Blob([data]).arrayBuffer())];
+    const { doc, name } = await editImported(dir, storage, 'plain.md', data);
+    assert.notEqual(name, 'plain.md', `${label}: the Page gets a file of its own`);
+    assert.equal((await storage.get(Folder.FILES_KEY))[Folder.FILES_KEY][doc.id], name);
+    assert.deepEqual(await rawBytes(dir, 'plain.md'), before, `${label}: the user file is byte for byte`);
+    assert.match(await readText(dir, name), /typed in Atlas/);
+  }
 });
 
 // A folder set up before file records had hashes (0.4.1 kept only { pageId: name }).
