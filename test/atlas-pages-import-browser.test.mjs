@@ -55,3 +55,25 @@ test('choosing Markdown files imports each as a Page and lists links that open i
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }));
+
+test('a note with front matter imports with its properties kept off the Page body (BLD-108)', { skip }, () => withExtension(async ({ browser, base, seed }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-import-front-'));
+  const file = path.join(dir, 'weekly.md');
+  fs.writeFileSync(file, '---\ntags: [work]\naliases: [sync]\n---\n# Weekly sync\n\n- agenda\n');
+  try {
+    const page = await browser.newPage();
+    await page.goto(base.replace(/page\.html.*$/, 'import.html'));
+    await page.waitForSelector('#note-files');
+    await (await page.$('#note-files')).uploadFile(file);
+    const doc = await until(() => seed.evaluate(async () => {
+      const all = await chrome.storage.local.get(null);
+      return Object.entries(all).find(([key]) => key.startsWith('atlas.page.'))?.[1] || false;
+    }));
+    assert.ok(doc, 'the file became a Page');
+    assert.equal(doc.title, 'Weekly sync');
+    assert.equal(doc.frontMatter, '---\ntags: [work]\naliases: [sync]\n---\n');
+    assert.deepEqual(doc.blocks.map(block => block.kind), ['bullet']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));

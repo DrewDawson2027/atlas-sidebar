@@ -45,11 +45,13 @@ function shortenedNote(parsed) {
 }
 
 async function createNote(text, fallbackTitle) {
-  const parsed = Md.fromMarkdown(text, { title: fallbackTitle });
+  // Front matter (Obsidian properties) is kept on the Page as it was, not read in as text.
+  const parsed = Md.fromMarkdown(text, { title: fallbackTitle, frontMatter: true });
   const made = await Store.createPage(chrome.runtime, storage, 'blank', { title: parsed.title });
   const shortened = shortenedNote(parsed);
-  if (!parsed.blocks.length) return { ...made, shortened };
-  const doc = await Store.mutate(storage, made.doc.id, current => ({ ...current, emoji: parsed.emoji, blocks: parsed.blocks }));
+  const front = parsed.frontMatter ? { frontMatter: parsed.frontMatter } : {};
+  if (!parsed.blocks.length && !parsed.frontMatter) return { ...made, shortened };
+  const doc = await Store.mutate(storage, made.doc.id, current => ({ ...current, emoji: parsed.emoji, ...front, ...(parsed.blocks.length ? { blocks: parsed.blocks } : {}) }));
   return { ...made, doc: doc || made.doc, shortened };
 }
 
