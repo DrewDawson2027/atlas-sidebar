@@ -102,7 +102,9 @@
   const SHIFT_LEFT = 'data-atlas-left';
   const SHIFT_ML = 'data-atlas-ml';
   const SHIFT_W = 'data-atlas-w';
+  const FIT = 'data-atlas-fit';
   const unmark = el => { el.removeAttribute(SHIFT); el.removeAttribute(SHIFT_LEFT); el.removeAttribute(SHIFT_ML); el.removeAttribute(SHIFT_W); };
+  const unfit = el => { el.removeAttribute(FIT); fitted.delete(el); };
   const EDGE = 24; // px: how far from the left edge a panel can sit and still count as pinned to it
 
   function normalize(value) {
@@ -250,6 +252,42 @@
     if (any) fit();
   });
 
+  // Gmail and other script-sized apps write width: <window width>px onto a root container. html's
+  // margin cannot shrink a pixel width, so without this their right edge runs out of the window
+  // (Drew on Gmail, 2026-12-01). Only inline pixel widths are candidates; computed style is read
+  // for those few elements only, to leave fixed bars to mark().
+  const fitted = new Set();
+  const FIT_SCAN_LIMIT = 800;
+  const nearWindow = value => Number.isFinite(value) && Math.abs(value - window.innerWidth) <= 1;
+  function windowSized(el) {
+    if (!el.isConnected || el === host || el === peekEl) return false;
+    const width = parseFloat(el.style.width);
+    const minWidth = parseFloat(el.style.minWidth);
+    if (!nearWindow(width) && !nearWindow(minWidth)) return false;
+    return getComputedStyle(el).position !== 'fixed';
+  }
+  function scanWindowFit(root) {
+    if (applied <= 0) {
+      for (const el of [...fitted]) unfit(el);
+      return;
+    }
+    const candidates = new Set([...fitted]);
+    if (root?.nodeType === 1) {
+      if (root.matches?.('[style*="width"]')) candidates.add(root);
+      let count = candidates.size;
+      for (const el of root.querySelectorAll?.('[style*="width"]') || []) {
+        if (count++ >= FIT_SCAN_LIMIT) break;
+        candidates.add(el);
+      }
+    }
+    for (const el of candidates) {
+      if (windowSized(el)) {
+        el.setAttribute(FIT, '');
+        fitted.add(el);
+      } else unfit(el);
+    }
+  }
+
   function mark(el) {
     if (el === host || el.hasAttribute(SHIFT)) return;
     const s = getComputedStyle(el);
@@ -286,6 +324,7 @@
     mark(root);
     for (const el of root.querySelectorAll('*')) mark(el);
     if (withBleed) bleed(root);
+    scanWindowFit(root);
   }
 
   // --- Parts placed by the window's width (BLD-84) ----------------------------------------
@@ -384,6 +423,7 @@
     if (!shiftCss) return;
     shiftCss.textContent = px > 0
       ? `[${SHIFT}="span"]{left:${px}px !important;right:0 !important;width:auto !important;max-width:none !important}`
+        + `[${FIT}]{width:calc(100vw - ${px}px) !important;min-width:0 !important}`
         + `[${SHIFT}="move"]{left:calc(attr(${SHIFT_LEFT} type(<length>), 0px) + ${px}px) !important}`
         + `[${SHIFT}="bleed"][${SHIFT_LEFT}]{left:attr(${SHIFT_LEFT} type(<length>), 0px) !important;right:auto !important}`
         + `[${SHIFT}="bleed"][${SHIFT_ML}]{margin-left:attr(${SHIFT_ML} type(<length>), 0px) !important}`
@@ -420,7 +460,7 @@
       return hit;
     };
     for (const el of document.body.querySelectorAll('*')) { // document order: ancestors first
-      if (el.hasAttribute(SHIFT)) continue;
+      if (el.hasAttribute(SHIFT) || el.hasAttribute(FIT)) continue;
       const r = el.getBoundingClientRect();
       if (r.right <= edge || r.width === 0) continue;
       // Window-sized: the part past the edge is the margin's doing. Anything narrower past the edge,
@@ -538,6 +578,7 @@
       watching.clear();
       // Hidden: take the markers off too, so the page is left exactly as it was.
       for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
+      for (const el of [...fitted]) unfit(el);
       return;
     }
     peek(false);
