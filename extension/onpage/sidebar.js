@@ -292,7 +292,7 @@ function renderList() {
     list.dataset.drawn = '';
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
       A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
-      Make one here.</div>
+      Make one here, or <a href="../pages/import.html" data-act="importnotes">import notes</a>.</div>
       <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${openTabs()}`;
     return;
   }
@@ -705,6 +705,7 @@ async function act(el, event) {
     case 'unfold': window.parent.postMessage({ atlasKeepWide: true }, '*'); if (sidebar.folded) await send('atlas.sidebar.set', { folded: false }); return;
     case 'searchfold': await act(strip.querySelector('[data-act="unfold"]'), event); setTimeout(() => q.focus(), 120); return;
     case 'hide': hideSidebar(); return;
+    case 'importnotes': event.preventDefault(); await chrome.tabs.create({ url: chrome.runtime.getURL('pages/import.html') }); return;
     case 'settings': await chrome.tabs.create({ url: chrome.runtime.getURL('projects/settings.html') }); return;
     // The folded strip is too narrow to type in, so "+" adds a project at once and stays folded;
     // it can be renamed from its menu once the sidebar is open.

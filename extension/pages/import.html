@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-atlas-theme="eclipse-light" data-atlas-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Import notes</title>
+  <link rel="stylesheet" href="../layouts/tokens.css">
+  <link rel="stylesheet" href="../connections/settings-page.css">
+  <link rel="stylesheet" href="import.css">
+</head>
+<!-- Settings > Import notes. The shared Settings shell (connections/settings-page.css); the theme comes from layouts/home-theme.js. -->
+<body>
+<div class="settings">
+  <nav class="snav" aria-label="Settings">
+    <a class="r" href="../projects/settings.html">General</a>
+    <a class="r" href="../projects/welcome-settings.html">Welcome back</a>
+    <a class="r on" aria-current="page" href="../pages/import.html">Import notes</a>
+  </nav>
+  <main class="sbody" aria-labelledby="import-title">
+    <h1 id="import-title">Import notes</h1>
+    <section aria-labelledby="files-title">
+      <h3 id="files-title">Notes files</h3>
+      <p class="desc">Bring in notes from Notion, Obsidian, Google Docs, Apple Notes or an answer you saved from ChatGPT or Claude. Each file becomes a Page.</p>
+      <div class="grp">
+        <div class="set">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h7l3 3v8H3z"/><path d="M10 2.5v3h3M5.5 9h5M5.5 11.5h5"/></svg></span>
+          <div class="l"><b id="files-label">Markdown or text files</b><span>Choose one or more .md, .markdown or .txt files.</span></div>
+          <div class="pick">
+            <label class="btn" for="note-files">Choose files…</label>
+            <input type="file" id="note-files" class="sr-only" aria-labelledby="files-label" accept=".md,.markdown,.txt" multiple>
+          </div>
+        </div>
+        <div class="set">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5h4l1.5 2H14v7H2z"/><path d="M2 6.5v-3h4l1.5 2H14v1"/></svg></span>
+          <div class="l"><b id="folder-label">A folder of notes</b><span>Reads the folder and its subfolders. Pictures next to the notes come with them.</span></div>
+          <div class="pick"><button type="button" class="btn" id="note-folder" aria-labelledby="folder-label">Choose a folder…</button></div>
+        </div>
+      </div>
+      <p id="import-status" class="foot" role="status" aria-live="polite"></p>
+    </section>
+    <section id="import-results" aria-labelledby="results-title" hidden>
+      <h3 id="results-title">Imported notes</h3>
+      <div class="grp results" id="imported"></div>
+      <div id="skipped-box" hidden>
+        <h3 class="skipped-title">Skipped files</h3>
+        <div class="grp results" id="skipped"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module" src="../layouts/home-theme.js"></script>
+<script type="module" src="import.js"></script>
+</body>
+</html>

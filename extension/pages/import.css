@@ -1,0 +1,42 @@
+/* Import notes, laid out like the retired Import and export page: a centred settings column,
+   each section a heading, one muted line and a bordered list group whose rows keep their action
+   inside the row. Built on the shared Settings shell; colours are the --ui-* tokens only. */
+.sbody { flex: 0 1 736px; margin: 0 auto; }
+h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; color: var(--ui-text); }
+section { margin-top: 32px; }
+h1 + section { margin-top: 28px; }
+section > h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--ui-text); }
+.desc { margin: 2px 0 12px; font-size: 13px; line-height: 18px; color: var(--ui-muted); }
+
+.grp { border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-bg); }
+.grp > .set { position: relative; justify-content: flex-start; gap: 12px; min-height: 52px; padding: 0 8px 0 16px; }
+.grp > .set + .set { border-top: 1px solid var(--ui-line); }
+.grp > .set .l { flex: 1; }
+.grp > .set .l b { font-weight: 500; }
+.grp > .set .l span { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--ui-muted); }
+.tile {
+  flex: none; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--ui-line); background: var(--ui-bg2);
+  display: flex; align-items: center; justify-content: center; color: var(--ui-muted);
+}
+.tile svg { width: 14px; height: 14px; }
+.pick { display: flex; align-items: center; gap: 4px; flex: none; }
+label.btn { cursor: pointer; }
+.pick:has(.sr-only:focus-visible) label.btn { outline: 2px solid var(--ui-muted); outline-offset: 2px; }
+.foot:empty { display: none; }
+.foot { margin: 8px 0 0; font-size: 12px; line-height: 16px; color: var(--ui-muted); }
+.foot.err { color: var(--ui-danger, #b42318); }
+
+.btn, [data-atlas-tone="light"] .btn { height: 28px; padding: 0 8px; margin: 0; border-radius: 6px; border: 0; background: transparent; box-shadow: none; font-weight: 400; font-size: 13px; color: var(--ui-text2); }
+.set > .btn:last-child { margin-right: 0; }
+.btn:hover:not(:disabled) { background: var(--ui-bg2); color: var(--ui-text); }
+.btn:disabled { opacity: .45; background: transparent; }
+.btn:not(:disabled) { cursor: pointer; }
+
+#import-results[hidden], #skipped-box[hidden] { display: none; }
+.skipped-title { margin: 20px 0 8px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ui-muted); }
+.results { overflow: hidden; }
+.result-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 16px; font-size: 13px; line-height: 18px; }
+.result-row + .result-row { border-top: 1px solid var(--ui-line); }
+.result-row a { color: var(--ui-text); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.result-row a:hover { text-decoration: underline; }
+.result-row .why { color: var(--ui-muted); overflow-wrap: anywhere; }
