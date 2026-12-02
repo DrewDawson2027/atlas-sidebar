@@ -99,6 +99,13 @@ test('several tabs due at once only list; a past time is refused; a site reminde
       await makeDue(seed);
       assert.ok(await until(async () => (await frame.$$('.rem.due')).length === 10, 15000), 'all ten are listed');
       assert.equal((await urls(seed)).length, before, 'none opened by itself');
+      // Done on one of many: the keyboard never lands on another reminder's Done.
+      const nth = (await frame.$$eval('.rem.due [data-act="remdone"]', bs => bs.map(b => b.dataset.rem)))[4];
+      await frame.focus(`.rem[data-rem="${nth}"]`);
+      await frame.focus(`[data-act="remdone"][data-rem="${nth}"]`);
+      await page.keyboard.press('Enter');
+      assert.ok(await until(async () => (await frame.$$('.rem.due')).length === 9));
+      assert.notEqual(await frame.evaluate(() => document.activeElement.dataset.act), 'remdone');
       assert.ok(await frame.evaluate(() => document.querySelector('#list').scrollWidth <= document.querySelector('#list').clientWidth), 'nothing scrolls sideways');
       await seed.evaluate(() => chrome.storage.local.set({ 'atlas.reminders': {} }));
       assert.ok(await until(async () => !(await frame.$('.remsec'))));

@@ -408,7 +408,7 @@ function renderList() {
   list.dataset.drawn = 'list';
   drawnList = html;
   if (same) {
-    const el = list.querySelector(same);
+    const el = onlyMatch(same);
     // A row's buttons show once the row has the keyboard, and a hidden one can't take it.
     el?.closest('[tabindex]')?.focus({ preventScroll: true });
     el?.focus({ preventScroll: true });
@@ -420,8 +420,15 @@ let drawnList = '';
 function focusedRow() {
   const el = document.activeElement;
   if (!el?.dataset?.act || !list.contains(el)) return '';
-  return el.tagName.toLowerCase() + ['act', 'tab', 'id', 'page'].filter(k => el.dataset[k] !== undefined)
-    .map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('');
+  const owner = el.closest('[data-proj]');
+  const key = (owner ? `[data-proj="${CSS.escape(owner.dataset.proj)}"] ` : '') + el.tagName.toLowerCase()
+    + ['act', 'tab', 'id', 'page', 'rem'].filter(k => el.dataset[k] !== undefined).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('');
+  return onlyMatch(key) === el ? key : '';
+}
+// Never a lookalike: Enter on the wrong Done or More would act on something the person did not choose.
+function onlyMatch(key) {
+  const found = list.querySelectorAll(key);
+  return found.length === 1 ? found[0] : null;
 }
 
 // Layout C (Drew, 2026-12-01): tiles for pinned tabs, then Projects, Pages and Tabs, each section with its
