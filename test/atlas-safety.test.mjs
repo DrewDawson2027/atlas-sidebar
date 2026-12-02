@@ -8,7 +8,7 @@ import * as Doc from '../extension/pages/pages-model.js';
 import * as Folder from '../extension/pages/pages-folder.js';
 import * as Rail from '../extension/native-rail/rail-model.js';
 import * as M from '../extension/projects/projects-model.js';
-import { createProjectsService, initProjectsBackground } from '../extension/projects/projects-service.js';
+import { createProjectsService, initProjectsBackground, RELEASE_KEY } from '../extension/projects/projects-service.js';
 import * as Trash from '../extension/safety/trash.js';
 import { createSnapshots } from '../extension/safety/snapshots.js';
 import * as Backup from '../extension/safety/backup-file.js';
@@ -757,6 +757,28 @@ test('removing a project finishes when Chrome will not ungroup a tab', async () 
   assert.equal((await message(api, { type: 'atlas.projects.remove', id })).ok, true);
   assert.equal((await projects.readModel()).projects[id], undefined, 'it is gone from the sidebar');
   assert.equal((await Trash.list(storage)).length, 1, 'and in Recently removed once');
+});
+
+test('a removed project whose tabs Chrome holds on to stays removed, and its tabs are let go as soon as Chrome allows', async () => {
+  const { api, storage, projects } = setup({ open: true });
+  projects.listen();
+  await projects.syncNow();
+  const [id] = (await projects.readModel()).order;
+  const [tab] = [...api.model.tabs.values()];
+  const ungroup = api.tabs.ungroup;
+  api.tabs.ungroup = async () => { throw Error('Tabs cannot be edited right now'); };
+  await message(api, { type: 'atlas.projects.remove', id });
+  await projects.syncNow();
+  await projects.syncNow();
+  assert.deepEqual((await projects.readModel()).order, [], 'no sync makes it a project again');
+  const state = await message(api, { type: 'atlas.projects.state' });
+  assert.deepEqual(state.loose.map(t => t.id), [tab.id], 'its tab is listed with the other tabs');
+  assert.equal((await Trash.list(storage))[0].project.id, id);
+  api.tabs.ungroup = ungroup;
+  await projects.syncNow();
+  assert.equal(api.model.tabs.get(tab.id).groupId, -1, 'the tab is let go');
+  assert.deepEqual((await api.storage.session.get(RELEASE_KEY))[RELEASE_KEY], []);
+  assert.deepEqual((await projects.readModel()).order, []);
 });
 
 test('opening a big project leaves the rest of Atlas free, and a project removed meanwhile closes its new tabs', async () => {

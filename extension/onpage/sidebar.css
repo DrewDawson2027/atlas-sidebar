@@ -178,6 +178,10 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .rrow .rt.serif { font-weight: 500; }
 .rrow .rs { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rrow .rw { min-width: 0; flex: 1; }
+/* On a narrow sidebar a reminder takes a second line instead of losing its end. */
+@media (max-width: 279px) {
+  .rem .rt, .rem .rs { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+}
 .rrow mark { background: none; color: inherit; font-weight: 600; }
 .noresults { padding: 14px 8px; color: var(--muted); }
 

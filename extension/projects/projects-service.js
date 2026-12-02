@@ -26,6 +26,11 @@ export const WELCOME_PATH = 'projects/welcome.html';
 // "Atlas / Customize Chrome" bar). Tabs still showing it after an update count as blank.
 export const NEWTAB_PATH = 'newtab/newtab.html';
 export const SYNC_DELAY_MS = 400;
+// Groups of removed projects Chrome would not ungroup yet (a tab was mid-drag). They are never mirrored back
+// into a project, and every sync tries again. Session only: a list of group ids.
+export const RELEASE_KEY = 'atlas.projects.release';
+const RELEASE_RETRY_MS = 2000;
+const RELEASE_TRIES = 30;
 // When Chrome was last seen running, for Welcome back's "Chrome closed at 11:42 AM today".
 // A service worker hears nothing when Chrome quits, so a one-minute alarm and every sync
 // write { at, boot, prev } here; boot is a random id kept in chrome.storage.session, which
@@ -61,6 +66,7 @@ export function createProjectsService({
   const newTabPage = () => api.runtime.getURL(NEWTAB_PATH);
   const extensionOrigin = () => api.runtime.getURL('');
   let timer = null;
+  let releaseTries = 0;
   let paused = 0; // while Atlas itself opens or closes a project, mirroring waits
 
   async function readModel() {
@@ -98,7 +104,25 @@ export function createProjectsService({
     const normal = new Set(windows.filter(w => !w.incognito).map(w => w.id));
     const groups = (await api.tabGroups.query({})).filter(g => normal.has(g.windowId));
     const tabs = (await api.tabs.query({})).filter(t => normal.has(t.windowId));
-    return { windows, groups, tabs, skip: await agentGroupIds() };
+    const skip = await agentGroupIds();
+    return { windows, groups, tabs, skip: [...skip, ...await releasing()], hidden: skip };
+  }
+  async function releasing() {
+    const raw = (await session.get(RELEASE_KEY))[RELEASE_KEY];
+    return (Array.isArray(raw) ? raw : []).filter(Number.isInteger);
+  }
+  // Held lock only. Ungroups what a removed project left behind, and forgets each group once it is gone.
+  async function releaseGroups() {
+    const ids = await releasing();
+    if (!ids.length) return;
+    const held = (await api.tabs.query({})).filter(tab => ids.includes(tab.groupId));
+    if (held.length) await api.tabs.ungroup(held.map(tab => tab.id)).catch(() => {});
+    const still = new Set((await api.tabs.query({})).map(tab => tab.groupId));
+    const left = ids.filter(id => still.has(id));
+    if (left.length !== ids.length) await session.set({ [RELEASE_KEY]: left });
+    // A drag can last a while, so keep trying for a minute; after that the next tab change tries again.
+    releaseTries = left.length ? releaseTries + 1 : 0;
+    if (left.length && releaseTries <= RELEASE_TRIES) setTimer(() => { void syncNow().catch(() => {}); }, RELEASE_RETRY_MS);
   }
   // Groups the background-chat feature made for its chats (agent-tabs persists them per window).
   async function agentGroupIds() {
@@ -111,6 +135,7 @@ export function createProjectsService({
   // The snapshot is taken under the lock, after the paused check, so a project removed or closed while
   // a sync waits is never rebuilt from tabs read before the removal.
   async function syncLocked({ beforeRestore } = {}) {
+    await releaseGroups();
     const { groups, tabs, skip } = await snapshot();
     await change((model, live) => {
       const expected = new Map();
@@ -199,7 +224,7 @@ export function createProjectsService({
   const tabRow = t => ({ id: t.id, title: t.title || t.url || t.pendingUrl || 'New tab', url: t.url || t.pendingUrl || '', favIconUrl: safeIcon(t.favIconUrl), active: Boolean(t.active), pinned: Boolean(t.pinned) });
 
   async function state(sender) {
-    const { windows, groups, tabs, skip } = await sharedSnapshot();
+    const { windows, groups, tabs, hidden: agentGroups } = await sharedSnapshot();
     const model = await readModel();
     const live = await readLive();
     const open = {};
@@ -215,7 +240,7 @@ export function createProjectsService({
     // The window's other tabs, the ones in no project, so the sidebar shows every tab a person has
     // open and not only the projects (BLD-85). Background-chat groups stay out, as they do of projects.
     const inProject = new Set(Object.values(open).map(o => o.groupId));
-    const hidden = new Set(skip);
+    const hidden = new Set(agentGroups);
     const win = Number.isInteger(sender?.tab?.windowId) ? sender.tab.windowId : (windows.find(w => w.focused && !w.incognito) || windows.find(w => !w.incognito))?.id;
     // A new tab is listed as soon as it opens, as New Tab, the way Chrome's tab strip shows it
     // (Drew, 2026-11-29: "when you add a new tab it doesn't show until you search something"). It is
@@ -462,6 +487,10 @@ export function createProjectsService({
             if (left.length) await api.tabs.ungroup(left.map(tab => tab.id));
           }).catch(() => {});
         }
+        // A group Chrome still holds is marked before its project goes, so no sync makes it a project again.
+        const stuck = new Set((await api.tabs.query({})).map(tab => tab.groupId));
+        const held = groupIds.map(Number).filter(gid => stuck.has(gid));
+        if (held.length) await session.set({ [RELEASE_KEY]: [...new Set([...await releasing(), ...held])] });
         await local.set({ [M.STORAGE_KEY]: M.remove(synced.model, id) });
         if (!same(live, synced.live) || groupIds.length) {
           await writeLive(Object.fromEntries(Object.entries(synced.live).filter(([, pid]) => pid !== id)));

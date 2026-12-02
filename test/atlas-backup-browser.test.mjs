@@ -133,3 +133,44 @@ test('Recently removed: a project and a Page with a picture come back, and Delet
     assert.ok(await until(() => page.$eval('#items', el => /Nothing removed/.test(el.textContent))));
   });
 });
+
+// Chrome's own folder window can't be used by a test, so this hands the page a real folder from the browser's
+// private storage. The click, the saved choice, the writing, a reload, Save now and Stop are all real.
+test('Backup: Choose folder saves a file there, survives a reload, and Stop leaves the file', { skip, timeout: 60_000 }, async () => {
+  await withExtension(async ({ browser, seed, base }) => {
+    await fill(seed);
+    const page = await browser.newPage();
+    const problems = [];
+    page.on('pageerror', e => problems.push(e.message));
+    await page.evaluateOnNewDocument(() => {
+      window.showDirectoryPicker = async () => {
+        window.__gesture = navigator.userActivation.isActive;
+        return (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true });
+      };
+    });
+    const read = () => page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');
+      const out = {};
+      for await (const [name, handle] of dir.entries()) out[name] = await (await handle.getFile()).text();
+      return out;
+    });
+    const url = new URL('../projects/backup.html', base).href;
+    await page.goto(url);
+    await until(() => page.$eval('#folder-desc', el => !/Checking/.test(el.textContent)));
+    await page.click('#folder-pick');
+    assert.ok(await until(() => page.$eval('#saved', el => /Saved to your backup folder/.test(el.textContent))), await page.$eval('#saved', el => el.textContent));
+    assert.equal(await page.evaluate(() => window.__gesture), true, 'the folder window opens from the click');
+    const files = await read();
+    const names = Object.keys(files);
+    assert.ok(names.length >= 1, 'a file is in the folder');
+    assert.ok(Object.values(files).some(text => JSON.stringify(JSON.parse(text)).includes('Lisbon')), 'and it holds the Page');
+    await page.reload();
+    assert.ok(await until(() => page.$eval('#folder-save', el => !el.hidden)), 'the folder is remembered');
+    await page.click('#folder-save');
+    assert.ok(await until(() => page.$eval('#saved', el => /Saved to your backup folder/.test(el.textContent))));
+    await page.click('#folder-stop');
+    assert.ok(await until(() => page.$eval('#saved', el => /stopped saving/.test(el.textContent))));
+    assert.ok(Object.keys(await read()).length >= names.length, 'the files stay');
+    assert.deepEqual(problems, []);
+  });
+});
