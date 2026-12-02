@@ -7,7 +7,7 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skip, sleep, withExtension } from './atlas-pages-headless.mjs';
+import { clickInFrame, pointerReaches, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
 function site() {
   const server = http.createServer((req, res) => {
@@ -61,6 +61,7 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       assert.equal(await marginOf(page), '52px');
 
       // A click on an empty part of the strip opens the list, and the site moves over for it.
+      await pointerReaches(page, sideFrame(page), '.strip', { point: { x: 26, y: 600 } });
       await page.mouse.click(26, 600);
       assert.equal(await until(async () => (await marginOf(page)) === '240px' && '240px'), '240px', 'a click opens the list beside the site');
       assert.equal(await sideFrame(page).evaluate(() => document.body.classList.contains('folded')), false, 'the full list is drawn');
@@ -70,11 +71,11 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       assert.equal(await marginOf(page), '240px', 'and stays open after the pointer leaves');
 
       // Fold gives the room back.
-      await sideFrame(page).click('#fold');
+      await clickInFrame(page, sideFrame(page), '#fold');
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'fold puts the strip back');
 
       // Hide from the strip: Atlas leaves the site and a short note says how to bring it back.
-      await sideFrame(page).click('[data-act="hide"]');
+      await clickInFrame(page, sideFrame(page), '[data-act="hide"]');
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'hidden, the site has the whole window');
       assert.equal(await at(page, 26), 'site', 'nothing of Atlas is drawn');
       assert.equal((await seed.evaluate(async () => (await chrome.storage.local.get('atlas.sidebar'))['atlas.sidebar']))?.shown, false, 'hidden is saved for every site');
@@ -106,15 +107,13 @@ test('the strip never covers the site: a click opens the list beside it, and hid
       await seed.evaluate(() => chrome.runtime.sendMessage({ type: 'atlas.sidebar.set', shown: true }));
       assert.equal(await until(async () => (await marginOf(page)) === '52px' && '52px'), '52px', 'brought back, it is the strip again');
 
-      // Hide from the open list's own button works the same way.
-      // Headless Chrome draws no new frame on its own after Atlas comes back, so its click targets are
-      // stale until something paints; a screenshot paints, as any visible window does.
-      await page.screenshot({ type: 'png' });
+      // Hide from the open list's own button works the same way. Another tab was in front a moment ago,
+      // so each click waits until a pointer there reaches the sidebar (pointerReaches).
+      await pointerReaches(page, sideFrame(page), '.strip', { point: { x: 26, y: 600 } });
       await page.mouse.click(26, 600);
       assert.equal(await until(async () => (await marginOf(page)) === '240px' && '240px'), '240px', 'a click opens it again');
       await until(() => sideFrame(page).evaluate(() => !document.body.classList.contains('folded')));
-      await page.screenshot({ type: 'png' });
-      await sideFrame(page).click('#hide');
+      await clickInFrame(page, sideFrame(page), '#hide');
       assert.equal(await until(async () => (await marginOf(page)) === '0px' && '0px'), '0px', 'the list\'s hide button turns it off too');
 
       // The strip's New tab button opens Chrome's own new tab, the same as Chrome's + (Drew, 2026-11-29).

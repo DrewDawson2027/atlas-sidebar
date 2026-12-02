@@ -5,7 +5,7 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skip, sleep, withExtension } from './atlas-pages-headless.mjs';
+import { clickInFrame, pointerReaches, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
 function site() {
   const server = http.createServer((req, res) => {
@@ -42,7 +42,7 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
       assert.ok(spot.gearTop >= spot.hideTop, 'below Hide');
 
       const opened = browser.waitForTarget(t => t.type() === 'page' && /\/projects\/settings\.html$/.test(t.url()), { timeout: 10_000 });
-      await frame.click('.strip [data-act="settings"]');
+      await clickInFrame(page, frame, '.strip [data-act="settings"]');
       const target = await opened;
       assert.match(target.url(), /\/projects\/settings\.html$/, 'the gear opens Settings in a new tab');
       const settings = await target.page();
@@ -73,7 +73,7 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
 
       // Drew, 2026-11-29: the top row (search, fold, hide, gear) felt cluttered. The top keeps search and
       // fold; Settings and Hide sit in a bar at the bottom of the open list, each with its name.
-      await page.screenshot({ type: 'png' });
+      await pointerReaches(page, sideFrame(page), '.strip', { point: { x: 26, y: 600 } });
       await page.mouse.click(26, 600);
       await until(async () => (await marginOf(page)) === '320px');
       const open = sideFrame(page);

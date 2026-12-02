@@ -37,3 +37,54 @@ export async function withExtension(body) {
     fs.rmSync(profile, { recursive: true, force: true });
   }
 }
+
+// Atlas's sidebar and note are extension iframes on a website, so Chrome runs them out of process and
+// the browser decides which process gets each click. Headless Chrome gets that wrong in two cases, and
+// a click at the element lands on the website instead:
+//  - for a few hundred milliseconds after the frame first loads;
+//  - after another tab has been in front (opened, then closed or switched away from). From then on
+//    no input reaches any cross-site frame on the page until the window size is set again. A plain
+//    cross-site iframe on a plain page does the same, with Atlas hidden, so this is headless Chrome,
+//    not Atlas; a visible window has neither gap.
+// So tests wait for the true precondition of a click: a pointer move at the spot reaches the element
+// inside its frame. Between tries the window is given its own size again, which changes nothing on
+// the page. `point` is a spot in page coordinates; without it, the element's center. Then click.
+async function resync(page) {
+  const viewport = page.viewport();
+  if (viewport) await page.setViewport(viewport);
+}
+export async function pointerReaches(page, frame, selector, { point, timeout = 10_000 } = {}) {
+  await frame.waitForSelector(selector);
+  await frame.evaluate(() => {
+    if (window.__atlasMoves) return;
+    window.__atlasMoves = { target: null };
+    document.addEventListener('pointermove', event => { window.__atlasMoves.target = event.target; }, true);
+  });
+  const end = Date.now() + timeout;
+  for (let i = 0; ; i += 1) {
+    await frame.evaluate(() => { window.__atlasMoves.target = null; });
+    let spot = point;
+    if (!spot) {
+      const box = await (await frame.$(selector))?.boundingBox();
+      spot = box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }
+    if (spot) {
+      // Alternate by a pixel so every probe is a real move.
+      await page.mouse.move(spot.x + (i % 2), spot.y);
+      const reached = await frame.evaluate(sel => {
+        const el = document.querySelector(sel);
+        return Boolean(el && window.__atlasMoves.target && el.contains(window.__atlasMoves.target));
+      }, selector);
+      if (reached) return;
+    }
+    if (Date.now() > end) throw new Error(`a pointer at ${selector} never reached its frame`);
+    await sleep(50);
+    await resync(page);
+  }
+}
+
+// Clicks an element inside an Atlas iframe once a pointer there reaches it (see pointerReaches).
+export async function clickInFrame(page, frame, selector) {
+  await pointerReaches(page, frame, selector);
+  await frame.click(selector);
+}

@@ -5,7 +5,7 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skip, sleep, withExtension } from './atlas-pages-headless.mjs';
+import { clickInFrame, skip, sleep, withExtension } from './atlas-pages-headless.mjs';
 
 function site() {
   const server = http.createServer((req, res) => {
@@ -47,8 +47,7 @@ test('Just the note hides the project strip while a note is open, and Show proje
       await nf.waitForSelector('[data-action="bare"]');
       assert.equal(await nf.$eval('[data-action="bare"]', b => b.textContent), 'Just the note');
 
-      await page.screenshot({ type: 'png' });
-      await nf.click('[data-action="bare"]');
+      await clickInFrame(page, nf, '[data-action="bare"]');
       assert.equal(await atMargin(page, '300px'), '300px', 'only the note takes room');
       const saved = await seed.evaluate(async () => (await chrome.storage.local.get('atlas.sidebar'))['atlas.sidebar']);
       assert.equal(saved.bare, true, 'saved, so every site shows just the note');
@@ -63,16 +62,14 @@ test('Just the note hides the project strip while a note is open, and Show proje
       assert.equal(await atMargin(other, '300px'), '300px', 'just the note on another site');
       await other.close();
       await page.bringToFront();
-      await page.screenshot({ type: 'png' });
 
-      await nf.click('[data-action="bare"]');
+      await clickInFrame(page, nf, '[data-action="bare"]');
       assert.equal(await atMargin(page, '352px'), '352px', 'Show projects brings the strip back');
 
       // Closing the note brings the strip back even with Just the note on.
-      await nf.click('[data-action="bare"]');
+      await clickInFrame(page, nf, '[data-action="bare"]');
       assert.equal(await atMargin(page, '300px'), '300px');
-      await page.screenshot({ type: 'png' });
-      await nf.click('[data-action="close-note"]');
+      await clickInFrame(page, nf, '[data-action="close-note"]');
       assert.equal(await atMargin(page, '52px'), '52px', 'no note: the strip is back');
     });
   } finally { server.close(); }
