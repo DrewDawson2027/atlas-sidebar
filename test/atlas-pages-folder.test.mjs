@@ -346,6 +346,46 @@ test('writing a Page never overwrites its file once the file changed outside Atl
   assert.equal(later.added + later.updated + later.conflicts, 0);
 });
 
+// A Page from the user's own file, edited in Atlas: the file is rewritten in place only when
+// Atlas can carry it whole; otherwise it is left byte for byte and the Page gets its own file.
+const editImported = async (dir, storage, fileName, text) => {
+  putFile(dir, fileName, text, 1000);
+  await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+  const [doc] = await allPages(storage);
+  const Store = await import('../extension/pages/pages-store.js');
+  const edited = await Store.mutate(storage, doc.id, current => ({ ...current, blocks: [...current.blocks, { id: 'new', kind: 'para', runs: [{ text: 'typed in Atlas' }] }] }));
+  return { doc: edited, name: await Folder.writePage(dir, storage, edited, { runtime: scanRuntime }) };
+};
+
+test('a plain user file Atlas can carry whole is rewritten in place after an Atlas edit', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  assert.equal(Folder.carriesWhole('# Plain note\r\n\r\nsome words'), true, 'line endings and the last newline do not count');
+  const { name } = await editImported(dir, storage, 'plain.md', '# Plain note\n\nsome words\n');
+  assert.equal(name, 'plain.md');
+  assert.deepEqual([...dir.entries.keys()], ['plain.md']);
+  assert.equal(await readText(dir, 'plain.md'), '# Plain note\n\nsome words\n\ntyped in Atlas\n');
+});
+
+test('a user file with front matter is never rewritten: it stays byte for byte and the Page gets its own file', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const original = '---\ntags: [work]\n---\n# Weekly sync\n\n1. First\n2. Second\n   - nested\n';
+  assert.equal(Folder.carriesWhole(original, 'meeting.md'), false);
+  const { doc, name } = await editImported(dir, storage, 'meeting.md', original);
+  assert.equal(name, `meeting (${doc.id.slice(0, 6)}).md`);
+  assert.equal(await readText(dir, 'meeting.md'), original, 'the user file is untouched');
+  assert.match(await readText(dir, name), /typed in Atlas/);
+  assert.equal((await storage.get(Folder.FILES_KEY))[Folder.FILES_KEY][doc.id], name);
+  const Store = await import('../extension/pages/pages-store.js');
+  const again = await Store.mutate(storage, doc.id, current => ({ ...current, blocks: [...current.blocks, { id: 'more', kind: 'para', runs: [{ text: 'and more' }] }] }));
+  assert.equal(await Folder.writePage(dir, storage, again), name, 'later edits keep going to the Page\'s own file');
+  assert.equal(await readText(dir, 'meeting.md'), original);
+  const later = await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+  assert.equal(later.added + later.updated + later.conflicts, 0, 'the left-alone file is not imported again');
+  assert.equal((await allPages(storage)).length, 1);
+});
+
 // A folder set up before file records had hashes (0.4.1 kept only { pageId: name }).
 test('files mapped before records had hashes: in step stays quiet, the newer side wins otherwise', async () => {
   const Store = await import('../extension/pages/pages-store.js');

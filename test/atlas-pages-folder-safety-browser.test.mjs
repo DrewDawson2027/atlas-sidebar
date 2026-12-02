@@ -62,7 +62,8 @@ test('BLD-95: opening Pages imported from the folder leaves the user\'s files by
   await useFolder(seed, 'notes');
   await holdScans(seed);
   await writeFile(seed, 'notes', 'meeting.md', USER_NOTE);
-  await writeFile(seed, 'notes', LONG, 'plain body\n');
+  // Plain Markdown Atlas can carry whole, so an Atlas edit may write it back (in place).
+  await writeFile(seed, 'notes', LONG, '# Lisbon offsite\n\nplain body\n');
   assert.equal((await scan(seed, 'notes')).added, 2);
   const { [FILES]: files } = await records(seed);
   const errors = [];
@@ -75,10 +76,10 @@ test('BLD-95: opening Pages imported from the folder leaves the user\'s files by
   await sleep(2500);
   assert.deepEqual(await listFiles(seed, 'notes'), [LONG, 'meeting.md'].sort(), 'no file renamed, deleted or added');
   assert.equal(await readFile(seed, 'notes', 'meeting.md'), USER_NOTE, 'front matter, numbered and nested lists and the code fence are untouched');
-  assert.equal(await readFile(seed, 'notes', LONG), 'plain body\n');
+  assert.equal(await readFile(seed, 'notes', LONG), '# Lisbon offsite\n\nplain body\n');
 
-  // Editing the long-named Page in Atlas may rewrite that file (it still holds what Atlas saw), but
-  // under its own name: it is never shortened, and the original is never removed.
+  // Editing the long-named Page in Atlas may rewrite that file (it still holds what Atlas saw and
+  // Atlas carries it whole), but under its own name: never shortened, the original never removed.
   const longId = Object.keys(files).find(id => files[id] === LONG);
   const tab = await browser.newPage();
   await tab.goto(`${base}?id=${longId}`);
@@ -90,6 +91,33 @@ test('BLD-95: opening Pages imported from the folder leaves the user\'s files by
   assert.ok(written, 'the edit went into the file under its long name');
   assert.deepEqual(await listFiles(seed, 'notes'), [LONG, 'meeting.md'].sort());
   assert.equal(await readFile(seed, 'notes', 'meeting.md'), USER_NOTE);
+  assert.deepEqual(errors, []);
+}));
+
+test('a user file with front matter is left byte for byte when its Page is edited in Atlas; the Page gets its own file', { skip, timeout: 60_000 }, () => withExtension(async ({ browser, base, seed }) => {
+  await useFolder(seed, 'notes');
+  await holdScans(seed);
+  await writeFile(seed, 'notes', 'meeting.md', USER_NOTE);
+  assert.equal((await scan(seed, 'notes')).added, 1);
+  const [id] = Object.keys((await records(seed))[FILES]);
+  const own = `meeting (${id.slice(0, 6)}).md`;
+  const errors = [];
+  const tab = await browser.newPage();
+  tab.on('pageerror', error => errors.push(error.message));
+  await tab.goto(`${base}?id=${id}`);
+  await tab.waitForSelector('[data-rich]');
+  const last = (await tab.$$('[data-rich]')).at(-1);
+  await last.click();
+  await tab.keyboard.press('End');
+  await tab.keyboard.type(' typed in Atlas');
+  assert.ok(await until(async () => /typed in Atlas/.test(await readFile(seed, 'notes', own) || '')), 'the edit goes into the Page\'s own new file');
+  assert.equal(await readFile(seed, 'notes', 'meeting.md'), USER_NOTE, 'front matter, lists and the code fence are byte for byte');
+  await tab.keyboard.type(' again');
+  assert.ok(await until(async () => /typed in Atlas again/.test(await readFile(seed, 'notes', own) || '')));
+  assert.deepEqual(await listFiles(seed, 'notes'), [own, 'meeting.md'].sort());
+  assert.equal(await readFile(seed, 'notes', 'meeting.md'), USER_NOTE);
+  assert.ok(quiet(await scan(seed, 'notes')), 'the left-alone file is not imported again');
+  assert.equal((await pages(seed)).length, 1);
   assert.deepEqual(errors, []);
 }));
 

@@ -13,7 +13,9 @@
 // - A file is written only after its Page was edited in Atlas, and only while the file still
 //   holds exactly what Atlas last saw (a content hash). Opening or reading a Page writes nothing.
 // - A file Atlas did not create is never renamed, moved or deleted; it keeps its name even when
-//   the Page's title changes.
+//   the Page's title changes. It is rewritten after an Atlas edit only if Atlas can carry it
+//   whole (carriesWhole); otherwise (front matter and the like) it is left as it is for good and
+//   the Page gets a file of its own.
 // - A file changed outside Atlas is never overwritten. If its Page has not changed, the edit is
 //   merged into the Page block by block (pages-folder-merge.js); otherwise, or when merging would
 //   lose what Markdown cannot carry, the file becomes a "(from folder)" Page that owns it from then
@@ -225,7 +227,7 @@ async function fileTwinKey(dir, name, text) {
 
 // A name for a new file of this page that no other page uses and no file in the folder has, or
 // { twin } when a file under one of those names already says what the Page says.
-async function freeName(dir, doc, taken, before) {
+async function freeName(dir, doc, taken, before, { twins = true } = {}) {
   const first = Md.fileNameFor(doc, { taken });
   const withId = Md.fileNameFor(doc, { taken: new Set([...taken, first.toLowerCase()]) });
   const stem = withId.replace(/\.md$/i, '');
@@ -237,7 +239,7 @@ async function freeName(dir, doc, taken, before) {
     if (taken.has(name.toLowerCase())) continue;
     const entry = await readEntry(dir, name);
     if (!entry) return { name };
-    if (!before) {
+    if (!before && twins) {
       key ||= await twinKey(doc);
       if ((await fileTwinKey(dir, name, entry.text)) === key) return { name, twin: entry };
     }
@@ -273,6 +275,24 @@ async function adoptTwins(dir, storage) {
     await saveRecord(storage, doc.id, name, { ...entry.stat, hash: entry.hash, ...inStep(doc), own: false });
   }
   return pages;
+}
+
+// Whether Atlas can write a user's own file back without losing anything: the text reads into a
+// Page and writes out again as the same text, line endings and the final newline aside. Front
+// matter, HTML, wikilinks, nested lists, a code fence's language and the like all fail this.
+const sameText = text => `${String(text).replace(/\r\n?/g, '\n').replace(/\n+$/, '')}\n`;
+export function carriesWhole(text, name = '') {
+  return sameText(Md.toMarkdown(Md.fromMarkdown(text, { title: fallbackTitle(name) }))) === sameText(text);
+}
+
+// The Page lets go of a user's file it cannot write losslessly, in one storage write: the file is
+// no longer its file, and scans leave it alone while it stays as it is.
+async function detachFile(storage, pageId, name, entry) {
+  const { files, seen } = await records(storage);
+  delete files[pageId];
+  delete seen[pageId];
+  const ignored = (await storage.get(IGNORED_KEY))[IGNORED_KEY] || {};
+  await storage.set({ [FILES_KEY]: files, [SEEN_KEY]: seen, [IGNORED_KEY]: { ...ignored, [name.toLowerCase()]: { hash: entry.hash, ...entry.stat } } });
 }
 
 // Where a Page stood when it and its file last agreed: its revision, which every saved change
@@ -312,14 +332,34 @@ async function writePageNow(dir, storage, given, runtime) {
     record = null;
     current = null;
   }
+  let detached = null;
+  if (current && record && record.own === false) {
+    // The user's own file is rewritten only when Atlas can carry it whole. Decided once, from the
+    // text Atlas last saw (the file still holds it here), and kept on the record.
+    if (typeof record.lossless !== 'boolean') {
+      record = { ...record, lossless: carriesWhole(current.text, before) };
+      await saveRecord(storage, doc.id, before, record);
+    }
+    if (!record.lossless) {
+      // Front matter or anything else Atlas would drop: the file is left as it is for good, and
+      // this Page gets a file of its own from now on.
+      await detachFile(storage, doc.id, before, current);
+      ({ files, seen } = await records(storage));
+      detached = before;
+      before = null;
+      record = null;
+      current = null;
+    }
+  }
   // A file Atlas did not create keeps its name; one that is gone from the folder is written anew.
   const own = !current || !record || record.own !== false;
   const taken = new Set(Object.entries(files).filter(([id]) => id !== doc.id).map(([, name]) => name.toLowerCase()));
+  if (detached) taken.add(detached.toLowerCase());
   const { markdown, pictures } = await renderPage(storage, doc);
   const hash = await digest(markdown);
   const stamp = inStep(doc);
 
-  const free = before && !own ? { name: before } : await freeName(dir, doc, taken, before);
+  const free = before && !own ? { name: before } : await freeName(dir, doc, taken, before, { twins: !detached });
   const { name } = free;
   if (free.twin) {
     // A file already saying what this Page says (the folder picked again) is taken back as this
@@ -413,7 +453,7 @@ function fallbackTitle(name) { return name.replace(/\.md$/i, '').trim() || 'Unti
 // A new Page from a file, written together with its file record in one storage write, so a scan
 // cut short can never leave a Page without its record (which made the next scan import the file
 // again). unmap moves the file from that Page to the new one in the same write.
-async function importPage(storage, runtime, { name, parsed, hash, stat, unmap = null }) {
+async function importPage(storage, runtime, { name, parsed, hash, stat, lossless, unmap = null }) {
   const id = Model.makeId('page');
   const blocks = parsed.blocks.length ? parsed.blocks : [Model.newBlock('para', { block: Model.makeId('block') })];
   const draft = { ...Model.blankPage({ id, title: parsed.title, emoji: '' }), emoji: parsed.emoji, blocks };
@@ -425,7 +465,7 @@ async function importPage(storage, runtime, { name, parsed, hash, stat, unmap = 
     const { files, seen } = await records(storage);
     if (unmap) { delete files[unmap]; delete seen[unmap]; }
     files[id] = name;
-    seen[id] = { ...stat, hash, ...inStep(clean), own: false, rail: true };
+    seen[id] = { ...stat, hash, ...inStep(clean), own: false, lossless, rail: true };
     await storage.set({ ...entries, [Store.keyOf(id)]: clean, [FILES_KEY]: files, [SEEN_KEY]: seen });
     return clean;
   });
@@ -447,7 +487,7 @@ async function importCopy(dir, storage, runtime, { name, entry, from }) {
   const resolved = await resolveFolderImages(dir, entry.text);
   const parsed = Md.fromMarkdown(resolved.text, { title: fallbackTitle(name) });
   const title = `${parsed.title.slice(0, Model.LIMITS.title - FROM_FOLDER.length).trim()}${FROM_FOLDER}`;
-  return importPage(storage, runtime, { name, parsed: { ...parsed, title }, hash: entry.hash, stat: entry.stat, unmap: from });
+  return importPage(storage, runtime, { name, parsed: { ...parsed, title }, hash: entry.hash, stat: entry.stat, lossless: carriesWhole(entry.text, name), unmap: from });
 }
 
 // An outside edit merged into a Page that has not changed since Atlas last saw its file. Resolves
@@ -511,7 +551,7 @@ async function scanNow(dir, storage, runtime) {
         twins.delete(key);
         result.unchanged += 1;
       } else {
-        await importPage(storage, runtime, { name, parsed, hash, stat });
+        await importPage(storage, runtime, { name, parsed, hash, stat, lossless: carriesWhole(text, name) });
         result.added += 1;
       }
       if (skip) { delete ignored[lower]; await storage.set({ [IGNORED_KEY]: ignored }); }
