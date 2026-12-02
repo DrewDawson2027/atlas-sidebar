@@ -299,8 +299,12 @@
     if (!Number.isFinite(left)) return; // placed from the right edge, so it never starts under the sidebar
     const r = el.getBoundingClientRect(); // where it is drawn, transforms included
     if (!r.width && !r.height) { watching.add(el); undrawn.observe(el); return; } // not drawn yet; marked once it shows
-    if (r.left >= applied) return;
     const wide = document.documentElement.clientWidth;
+    // A bar as wide as the window spans it wherever it starts. One placed where it would sit in the page
+    // (left: auto) inside a box already moved over (YouTube's top bar in its app shell, checked again
+    // after a class change) starts at the sidebar's edge, yet still runs past the window by its width.
+    if (r.left <= applied + 1 && r.width >= wide - 2) { el.setAttribute(SHIFT, 'span'); return; }
+    if (r.left >= applied) return;
     if (r.left <= 1 && r.right >= wide - 2) { el.setAttribute(SHIFT, 'span'); return; }
     // A menu, tooltip or popover that a script placed next to its button (inline left or transform
     // worked out from the button's position on screen) already sits where the page wants it, so
@@ -314,9 +318,15 @@
 
   // A width change re-marks from scratch: with the markers off every element is measured where the
   // page drew it, so one moved under a wider sidebar is let go once the sidebar no longer covers it (BLD-62).
+  // The rules go off too while it measures, exactly as on a fresh load. Left on, the old width's rule
+  // would move a box the moment it is marked again (YouTube's app shell), and a bar placed inside it
+  // (YouTube's top bar, left: auto) would be measured there and moved a second time (BLD-104).
   function remark(withBleed = true) {
+    if (shiftCss) shiftCss.textContent = '';
     for (const el of document.querySelectorAll(`[${SHIFT}]`)) unmark(el);
-    if (document.body) scan(document.body, withBleed);
+    if (document.body) scan(document.body, false);
+    shiftRules(applied);
+    if (withBleed && document.body) bleed(document.body);
   }
 
   // bleed() measures where the pinned bars are drawn once moved, so it runs only while the rules for the
@@ -588,11 +598,11 @@
     host.style.setProperty('display', 'block', 'important');
     layout(s);
     setMargin(px);
-    // Mark against the unshifted layout first, then turn the rules on. A resize drag scans once, when it ends.
-    if (!dragging) remark(false);
+    // remark() marks against the unshifted layout, turns the rules on, then moves what bleeds. A resize
+    // drag only moves the rules along, and scans once, when it ends.
+    if (!dragging) remark();
+    else shiftRules(px);
     lastWide = -1;
-    shiftRules(px);
-    if (!dragging && document.body) bleed(document.body);
     if (!dragging) fit(true);
   }
 
