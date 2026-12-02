@@ -28,12 +28,20 @@ export function mergeSnapshot(stored, base, next) {
   const storedIds = new Set(stored.blocks.map(block => block.id));
 
   // 1. Changed and deleted blocks that storage still holds the way the Page last knew them.
+  // Where a change of the Page's was passed over for theirs, its deletions are too: joining two
+  // lines changes one block and deletes the other, and half of that would lose the words.
+  const passedOver = stored.blocks.some(block => {
+    const was = baseBy.get(block.id);
+    const now = nextBy.get(block.id);
+    return was && now && !same(block, was) && !same(now, was) && !same(block, now);
+  });
   let blocks = [];
   for (const block of stored.blocks) {
     const was = baseBy.get(block.id);
     const now = nextBy.get(block.id);
     if (!was) { blocks.push(block); continue; } // added elsewhere: not ours to touch
     if (!same(block, was)) { blocks.push(block); continue; } // changed elsewhere: theirs wins
+    if (!now && passedOver) { blocks.push(block); continue; }
     if (!now) continue; // the Page deleted it
     blocks.push(same(now, was) ? block : now);
   }

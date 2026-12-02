@@ -352,6 +352,14 @@ async function writePageNow(dir, storage, given, runtime) {
     record = { ...record, own: false };
   }
   if (current && record && (record.outside || (record.hash && current.hash !== record.hash))) {
+    // A write whose record was cut off (the tab closed in between) left the file saying exactly
+    // what this Page says: it is in step, not changed outside.
+    const mine = styled((await renderPage(storage, doc)).markdown, current.text);
+    if (mine === current.text && (await digest(mine)) === current.hash) {
+      const { outside, ...kept } = record;
+      await saveRecord(storage, doc.id, before, { ...kept, ...current.stat, hash: current.hash, ...inStep(doc), own: record.own !== false });
+      return before;
+    }
     // BLD-97: the file changed outside Atlas since Atlas last saw it, and the Page changed too.
     // The file is not overwritten: it becomes its own "(from folder)" Page, and this Page gets
     // a new file of its own below.

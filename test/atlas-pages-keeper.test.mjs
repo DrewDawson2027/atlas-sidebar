@@ -63,3 +63,10 @@ test('a hand-over that is not a page changes nothing', () => {
   assert.equal(mergeSnapshot(stored, null, stored), stored);
   assert.equal(mergeSnapshot(stored, { blocks: 1 }, stored), stored);
 });
+
+test('joining two lines never loses words when the first was edited elsewhere', () => {
+  const base = doc([para('a', 'one'), para('b', 'two')]);
+  const merged = mergeSnapshot(doc([para('a', 'one!'), para('b', 'two')]), base, doc([para('a', 'onetwo')]));
+  assert.deepEqual(ids(merged), ['a', 'b']);
+  assert.equal(text(merged, 'b'), 'two');
+});

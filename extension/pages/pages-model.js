@@ -34,6 +34,18 @@ export const LIMITS = Object.freeze({ title: 64, name: 60, cell: 500, note: 2000
 // text with plain "\n" line ends.
 const FENCE_OPEN = /^---[ \t]*$/;
 const FENCE_CLOSE = /^(?:---|\.\.\.)[ \t]*$/;
+// Every line between the fences must read as YAML properties: "key:", a comment, a "- item" or an
+// indented line under a key, or blank. Writing between two "---" lines is text, not properties.
+const PROPERTY = /^(?:"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_ .\/-]{0,60}):(?:[ \t]|$)/u;
+function readsAsProperties(body) {
+  let keyed = false;
+  for (const line of body.split('\n')) {
+    if (/^[ \t]*(?:#.*)?$/.test(line)) continue;
+    if (PROPERTY.test(line)) { keyed = true; continue; }
+    if (!keyed || !/^(?:[ \t]+\S|- |-$)/.test(line)) return false;
+  }
+  return true;
+}
 export function frontMatterLength(text) {
   const source = String(text || '');
   let end = source.indexOf('\n');
@@ -42,6 +54,7 @@ export function frontMatterLength(text) {
     end = source.indexOf('\n', at);
     if (end < 0) return 0;
     if (!FENCE_CLOSE.test(source.slice(at, end))) continue;
+    if (!readsAsProperties(source.slice(source.indexOf('\n') + 1, at))) return 0;
     // The blank lines after the closing line belong to it, so the title line follows as it did.
     for (let next = end + 1; ; next = end + 1) {
       end = source.indexOf('\n', next);

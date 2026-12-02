@@ -167,3 +167,19 @@ test('a let-go file edited outside so Atlas could carry it whole still stays in 
   assert.equal(await read(dir, 'Meeting.md'), outside, 'the user file is never written');
   assert.notEqual(await read(dir, own), ownText, 'Atlas edits keep going to the Page\'s own file');
 });
+
+test('a write whose record was cut off does not make a second Page', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const first = Model.normalizeDoc({ schema: 2, id: 'p', rev: 1, title: 'Note', emoji: '', blocks: [{ id: 'b1', kind: 'para', runs: [{ text: 'one' }] }] });
+  first.updatedAt = 1;
+  await storage.set({ [Store.keyOf('p')]: first });
+  const name = await Folder.writePage(dir, storage, await Store.read(storage, 'p'));
+  const before = (await storage.get(Folder.SEEN_KEY))[Folder.SEEN_KEY];
+  await addLine(storage, 'p', 'two');
+  await Folder.writePage(dir, storage, await Store.read(storage, 'p'));
+  await storage.set({ [Folder.SEEN_KEY]: before });
+  await Folder.writePage(dir, storage, await Store.read(storage, 'p'));
+  assert.equal((await pages(storage)).length, 1);
+  assert.deepEqual(mdFiles(dir), [name]);
+});

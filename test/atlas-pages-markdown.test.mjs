@@ -264,3 +264,9 @@ test('the Page keeps front matter only when it is whole front matter; Pages with
   }
   assert.equal(Md.toMarkdown(Model.normalizeDoc(base)), '# T\n', 'a Page without front matter writes exactly as before');
 });
+
+test('front matter is properties only: writing between two --- lines stays on the Page (BLD-108)', () => {
+  const length = text => Model.frontMatterLength(text);
+  for (const text of ['---\nA quiet thought.\n---\n', '---\nNote: call home\nand then sleep.\n---\n', '---\n- a list\n---\n']) assert.equal(length(text), 0, text);
+  for (const text of ['---\n---\n', '---\ntags: [a]\n---\n', '---\n# c\ntags:\n  - a\n- b\n\ndue date: x\n---\n']) assert.equal(length(text), text.length, text);
+});
