@@ -56,9 +56,11 @@
       el.removeAttribute('data-atlas-w');
     }
   }
-  globalThis.__atlasOnPageSidebar = true;
   const type = document.contentType || 'text/html';
-  if (!/html/i.test(type)) return; // JSON, images and plain text get no sidebar
+  if (!/html/i.test(type)) return; // JSON, images, PDFs and plain text get no sidebar
+  // Set only where the sidebar can be drawn: the toolbar button reads it to tell a page it can show or
+  // hide Atlas on from one where nothing would show (BLD-103).
+  globalThis.__atlasOnPageSidebar = true;
 
   const KEY = 'atlas.sidebar';
   const MIN = 200;

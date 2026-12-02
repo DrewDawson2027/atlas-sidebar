@@ -606,24 +606,34 @@ export function createProjectsService({
     // hides it.
     if (!url || url.split(/[?#]/)[0] === api.runtime.getURL(Pages.PAGE_PATH)) return toggleSidebar();
     if (/^https?:/i.test(url)) {
-      // Tabs already open when Atlas was installed or updated have no declared content script. A click
-      // there puts one in and always shows the sidebar; the toggle's hidden state would look broken.
-      if (api.scripting?.executeScript && Number.isInteger(tab?.id)) {
+      if (!api.scripting?.executeScript || !Number.isInteger(tab?.id)) return toggleSidebar();
+      // The button shows or hides the sidebar only where it is drawn: hiding it from a page that shows
+      // nothing would turn Atlas off on every site out of sight (BLD-103). The page answers for itself,
+      // since the content script sets its flag only on an HTML page it draws on.
+      let probe = null;
+      try {
+        const found = await api.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => ({ live: globalThis.__atlasOnPageSidebar === true, html: /html/i.test(document.contentType || 'text/html') }),
+        });
+        probe = found?.[0]?.result || null;
+      } catch {
+        // Chrome keeps add-ons out of this page: the Web Store, a network error page.
+      }
+      if (probe?.live) return toggleSidebar();
+      if (probe?.html) {
+        // Tabs already open when Atlas was installed or updated have no declared content script. A click
+        // there puts one in and always shows the sidebar; the toggle's hidden state would look broken.
         try {
-          const found = await api.scripting.executeScript({
-            target: { tabId: tab.id },
-            func: () => Boolean(globalThis.__atlasOnPageSidebar),
-          });
-          if (found?.[0]?.result !== true) {
-            await api.scripting.executeScript({ target: { tabId: tab.id }, files: ['onpage/content.js'] });
-            await setSidebar({ shown: true });
-            return true;
-          }
+          await api.scripting.executeScript({ target: { tabId: tab.id }, files: ['onpage/content.js'] });
+          await setSidebar({ shown: true });
+          return true;
         } catch {
-          // A site Chrome keeps add-ons out of (the Web Store is one) gets the old toggle.
+          // The page went away or became one Atlas cannot draw on: open the latest Page below.
         }
       }
-      return toggleSidebar();
+      // A PDF, a JSON or plain-text page, or one Chrome keeps add-ons out of: nothing can be drawn
+      // there, so the button opens your latest Page, as it does on Chrome's own pages.
     }
     // Chrome keeps add-ons off its own pages (its new tab, settings, the Web Store), and Atlas's
     // Settings, Welcome back and Import pages carry no sidebar, so there the button opens your
