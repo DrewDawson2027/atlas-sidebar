@@ -1,3 +1,5 @@
+import * as Model from './pages-model.js';
+
 // A Page written out as a Markdown file (BLD-65). This is what Atlas keeps in the folder the
 // user picked, and what "Export as Markdown" downloads, so a Page opens in any notes app or text
 // editor. Pure: no storage, no DOM. Pictures are written next to the file under images/, and
@@ -138,4 +140,262 @@ export function fileNameFor(doc, { taken = new Set() } = {}) {
   const name = `${base}.md`;
   if (!taken.has(name.toLowerCase())) return name;
   return `${base} (${String(doc.id || '').slice(0, 6)}).md`;
+}
+
+// ---- Markdown back into a Page -------------------------------------------------------------
+
+const MARK_DELIMITERS = [
+  ['**', 'b'], ['__', 'b'], ['~~', 's'], ['*', 'i'], ['_', 'i']
+];
+const ESCAPABLE = /[\\`*_[\]{}()#+\-.!~<>|]/;
+
+function pushRun(out, text, marks = {}) {
+  if (!text) return;
+  out.push({ text, ...marks });
+}
+
+function decodeHref(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+// Small recursive inline reader: enough Markdown for what editors and AI answers actually copy,
+// and deliberately lossless for plain text it does not understand.
+export function inlineMarkdown(text, marks = {}, depth = 0) {
+  const source = String(text || '');
+  if (!source) return [];
+  if (depth > 8) return [{ text: source.replace(/\\(?=[\\`*_[\]{}()#+\-.!~<>|])/g, ''), ...marks }];
+  const out = [];
+  let plain = '';
+  let at = 0;
+  const flush = () => { pushRun(out, plain, marks); plain = ''; };
+  while (at < source.length) {
+    const rest = source.slice(at);
+    if (rest[0] === '\\' && rest.length > 1 && ESCAPABLE.test(rest[1])) {
+      plain += rest[1];
+      at += 2;
+      continue;
+    }
+    if (rest[0] === '`') {
+      const ticks = rest.startsWith('``') ? '``' : '`';
+      const close = source.indexOf(ticks, at + ticks.length);
+      if (close > at + ticks.length) {
+        flush();
+        pushRun(out, source.slice(at + ticks.length, close), { ...marks, code: true });
+        at = close + ticks.length;
+        continue;
+      }
+    }
+    if (rest[0] === '[') {
+      const labelEnd = source.indexOf(']', at + 1);
+      if (labelEnd > at && source[labelEnd + 1] === '(') {
+        const hrefEnd = source.indexOf(')', labelEnd + 2);
+        if (hrefEnd > labelEnd + 2) {
+          flush();
+          const label = source.slice(at + 1, labelEnd);
+          const href = decodeHref(source.slice(labelEnd + 2, hrefEnd));
+          // The paste/import model keeps links as readable text. A link whose label is its address
+          // stays just the address; otherwise the address follows the label in parentheses.
+          const linkText = label === href ? href : `${label} (${href})`;
+          out.push(...inlineMarkdown(linkText, marks, depth + 1));
+          at = hrefEnd + 1;
+          continue;
+        }
+      }
+    }
+    let matched = false;
+    for (const [delimiter, mark] of MARK_DELIMITERS) {
+      if (!rest.startsWith(delimiter)) continue;
+      const close = source.indexOf(delimiter, at + delimiter.length);
+      if (close <= at + delimiter.length) continue;
+      flush();
+      out.push(...inlineMarkdown(source.slice(at + delimiter.length, close), { ...marks, [mark]: true }, depth + 1));
+      at = close + delimiter.length;
+      matched = true;
+      break;
+    }
+    if (matched) continue;
+    plain += rest[0];
+    at += 1;
+  }
+  flush();
+  return Model.normalizeRuns(out);
+}
+
+const blank = line => /^\s*$/.test(line);
+const headingLine = line => /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+const todoLine = line => /^\s*[-*+]\s+\[( |x|X)\]\s+(.*)$/.exec(line);
+const bulletLine = line => /^\s*(?:[-*+]\s+|(\d+)[.)]\s+)(.*)$/.exec(line);
+const quoteLine = line => /^\s*>\s?(.*)$/.exec(line);
+const dividerLine = line => /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
+const fenceLine = line => /^\s*(```|~~~)/.exec(line);
+const tableStart = (lines, at) => {
+  if (!lines[at]?.includes('|') || !lines[at + 1]) return false;
+  const cells = splitTableRow(lines[at + 1]);
+  return cells.length > 0 && cells.every(cell => /^\s*:?-{3,}:?\s*$/.test(cell));
+};
+
+function splitTableRow(line) {
+  let text = String(line || '').trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|')) text = text.slice(0, -1);
+  const cells = [];
+  let cell = '';
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === '\\' && text[at + 1] === '|') { cell += '|'; at += 1; continue; }
+    if (text[at] === '|') { cells.push(cell.trim()); cell = ''; continue; }
+    cell += text[at];
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+const imageLine = line => {
+  const match = /^!\[([^\]]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)\s*$/.exec(String(line || '').trim());
+  return match ? { alt: match[1], src: decodeHref(match[2]) } : null;
+};
+const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*)\s+/u;
+function splitEmoji(text) {
+  const match = EMOJI_START.exec(String(text || ''));
+  return match ? { emoji: match[1], text: text.slice(match[0].length) } : { emoji: '', text };
+}
+
+function rich(kind, text, extra = {}) {
+  return { id: Model.makeId('block'), kind, ...extra, runs: inlineMarkdown(text) };
+}
+
+function tableBlock(lines) {
+  const header = splitTableRow(lines[0]).slice(0, Model.LIMITS.columns);
+  if (!header.length) return null;
+  const columns = header.map((name, index) => ({ id: `c${index + 1}`, name: name || `Column ${index + 1}`, type: 'text' }));
+  const rows = [];
+  for (const line of lines.slice(2)) {
+    if (rows.length >= Model.LIMITS.rows) break;
+    const values = splitTableRow(line);
+    const cells = {};
+    columns.forEach((column, index) => {
+      const value = values[index] || '';
+      if (value) cells[column.id] = value.slice(0, Model.LIMITS.cell);
+    });
+    rows.push({ id: Model.makeId('row'), cells });
+  }
+  const view = Model.makeId('view');
+  return { id: Model.makeId('block'), kind: 'table', title: '', collapsed: false, columns, rows, views: [{ id: view, name: 'All' }], view };
+}
+
+function looksSpecial(lines, at) {
+  const line = lines[at];
+  return blank(line) || headingLine(line) || todoLine(line) || bulletLine(line) || quoteLine(line) || dividerLine(line) || fenceLine(line) || tableStart(lines, at) || imageLine(line);
+}
+
+function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
+  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  let title = '';
+  let emoji = '';
+  let at = 0;
+  if (firstHeadingIsTitle) {
+    const first = headingLine(lines[0] || '');
+    if (first && first[1] === '#') {
+      const split = splitEmoji(first[2]);
+      emoji = split.emoji;
+      title = split.text;
+      at = 1;
+    }
+  }
+  while (at < lines.length && blocks.length < Model.LIMITS.blocks) {
+    const line = lines[at];
+    if (blank(line)) { at += 1; continue; }
+    const fence = fenceLine(line);
+    if (fence) {
+      const marker = fence[1];
+      at += 1;
+      while (at < lines.length && !lines[at].trimStart().startsWith(marker)) {
+        if (blocks.length < Model.LIMITS.blocks) blocks.push({ id: Model.makeId('block'), kind: 'para', runs: [{ text: lines[at], code: true }] });
+        at += 1;
+      }
+      at += 1;
+      continue;
+    }
+    if (tableStart(lines, at)) {
+      const tableLines = [lines[at], lines[at + 1]];
+      at += 2;
+      while (at < lines.length && lines[at].includes('|') && !blank(lines[at])) { tableLines.push(lines[at]); at += 1; }
+      const table = tableBlock(tableLines);
+      if (table) blocks.push(table);
+      continue;
+    }
+    const image = imageLine(line);
+    if (image) {
+      if (/^data:image\//i.test(image.src)) blocks.push({ id: Model.makeId('block'), kind: 'image', src: image.src, caption: image.alt });
+      else if (image.alt.trim()) blocks.push(rich('para', image.alt));
+      at += 1;
+      continue;
+    }
+    const heading = headingLine(line);
+    if (heading) {
+      blocks.push(rich('heading', heading[2], { level: Math.min(3, heading[1].length) }));
+      at += 1;
+      continue;
+    }
+    const todo = todoLine(line);
+    if (todo) {
+      blocks.push(rich('todo', todo[2], { done: todo[1].toLowerCase() === 'x' }));
+      at += 1;
+      continue;
+    }
+    const bullet = bulletLine(line);
+    if (bullet) {
+      blocks.push(rich('bullet', bullet[2]));
+      at += 1;
+      continue;
+    }
+    const quote = quoteLine(line);
+    if (quote) {
+      const parts = [];
+      while (at < lines.length) {
+        const more = quoteLine(lines[at]);
+        if (!more) break;
+        parts.push(more[1]);
+        at += 1;
+      }
+      const split = splitEmoji(parts.join('\n'));
+      blocks.push(rich('callout', split.text, { emoji: split.emoji || '💡' }));
+      continue;
+    }
+    if (dividerLine(line)) {
+      blocks.push({ id: Model.makeId('block'), kind: 'divider' });
+      at += 1;
+      continue;
+    }
+    const paragraph = [line];
+    at += 1;
+    while (at < lines.length && !looksSpecial(lines, at)) { paragraph.push(lines[at]); at += 1; }
+    blocks.push(rich('para', paragraph.join('\n')));
+  }
+  return { title, emoji, blocks };
+}
+
+// Reads Markdown back into schema-2 rich blocks. The first "# " line is the Page title; callers
+// that paste into the middle of a Page pass keepFirstHeading so it stays a heading block. Odd or
+// oversized input is clamped by the model normalizer rather than throwing.
+export function fromMarkdown(text, { title = 'Untitled', keepFirstHeading = false } = {}) {
+  const parsed = parseBlocks(text, { firstHeadingIsTitle: !keepFirstHeading });
+  const doc = Model.normalizeDoc({
+    schema: 2,
+    id: Model.makeId('page'),
+    rev: 0,
+    title: parsed.title || title || 'Untitled',
+    emoji: parsed.emoji,
+    blocks: parsed.blocks
+  });
+  return { title: doc?.title || 'Untitled', emoji: doc?.emoji || '', blocks: doc?.blocks || [] };
+}
+
+// Paste detection shared by page-rich: one marker line is enough, but a single unmarked line is
+// still ordinary text and keeps the old inline paste path.
+export function looksLikeMarkdown(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  return lines.length > 1 && lines.some((line, index) =>
+    headingLine(line) || todoLine(line) || bulletLine(line) || quoteLine(line) || dividerLine(line) || fenceLine(line) || tableStart(lines, index)
+  );
 }

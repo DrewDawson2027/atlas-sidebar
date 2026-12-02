@@ -101,3 +101,72 @@ test('brackets and spaces in a link address are encoded so the link stays whole'
   const md = Md.toMarkdown(page([{ id: 'p', kind: 'para', runs: [{ text: 'wiki', href: 'https://example.com/a_(b) c' }] }]));
   assert.match(md, /\[wiki\]\(https:\/\/example\.com\/a_%28b%29%20c\)/);
 });
+
+const withoutIds = value => JSON.parse(JSON.stringify(value, (key, entry) => (
+  key === 'id' || key === 'view' || key === 'views' ? undefined : entry
+)));
+
+test('fromMarkdown round-trips every rich kind, marks, a todo, a table, a divider and a callout', () => {
+  const blocks = [
+    { id: 'h', kind: 'heading', level: 2, runs: [{ text: 'Plan' }] },
+    { id: 'p', kind: 'para', runs: [{ text: 'Read ' }, { text: 'this', b: true }, { text: ' and ' }, { text: 'that', i: true }, { text: ' x ' }, { text: 'x()', code: true }, { text: ' ' }, { text: 'old', s: true }] },
+    { id: 't', kind: 'todo', done: true, runs: [{ text: 'call Sam' }] },
+    { id: 'b', kind: 'bullet', runs: [{ text: 'one' }] },
+    { id: 'c', kind: 'callout', emoji: '💡', runs: [{ text: 'Exam is Friday' }] },
+    { id: 'd', kind: 'divider' },
+    {
+      id: 'tb', kind: 'table', title: '', collapsed: false,
+      columns: [{ id: 'c1', name: 'Name', type: 'text' }, { id: 'c2', name: 'When', type: 'text' }],
+      rows: [{ id: 'r', cells: { c1: 'a', c2: 'Friday' } }],
+      views: [{ id: 'v', name: 'All' }], view: 'v'
+    }
+  ];
+  const doc = page(blocks);
+  const back = Md.fromMarkdown(Md.toMarkdown(doc));
+  assert.equal(back.title, doc.title);
+  assert.equal(back.emoji, doc.emoji);
+  assert.deepEqual(withoutIds(back.blocks), withoutIds(blocks));
+});
+
+test('ChatGPT and Claude shaped answers parse into headings, flattened bullets, tables and code', () => {
+  const chatgpt = Md.fromMarkdown([
+    '## Answer',
+    '',
+    '1. First point',
+    '   - nested detail',
+    '- Second point',
+    '',
+    '| Name | Score |',
+    '| --- | --- |',
+    '| Ana | 9 |',
+    '',
+    '```js',
+    'const x = 1;',
+    '```'
+  ].join('\n'), { keepFirstHeading: true });
+  assert.deepEqual(chatgpt.blocks.map(block => block.kind), ['heading', 'bullet', 'bullet', 'bullet', 'table', 'para']);
+  assert.equal(chatgpt.blocks[4].rows[0].cells.c2, '9');
+  assert.equal(chatgpt.blocks[5].runs[0].code, true);
+
+  const claude = Md.fromMarkdown('# Overview\n\n> 📌 Remember this\n\n- [ ] follow up\n- [x] write back', { keepFirstHeading: true });
+  assert.deepEqual(claude.blocks.map(block => block.kind), ['heading', 'callout', 'todo', 'todo']);
+  assert.equal(claude.blocks[1].emoji, '📌');
+  assert.equal(claude.blocks[2].done, false);
+  assert.equal(claude.blocks[3].done, true);
+});
+
+test('links become readable text, data images become image blocks, and remote images fall back safely', () => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const parsed = Md.fromMarkdown(`# T\n\nSee [the docs](https://example.com/a) and [https://example.com/b](https://example.com/b)\n\n![Diagram](${png})\n![Remote](https://example.com/x.png)`);
+  assert.equal(parsed.blocks[0].runs.map(run => run.text).join(''), 'See the docs (https://example.com/a) and https://example.com/b');
+  assert.equal(parsed.blocks[1].kind, 'image');
+  assert.equal(parsed.blocks[1].caption, 'Diagram');
+  assert.deepEqual(parsed.blocks[2], { id: parsed.blocks[2].id, kind: 'para', runs: [{ text: 'Remote' }] });
+});
+
+test('garbage and huge input never throw and are clamped to the page limits', () => {
+  assert.doesNotThrow(() => Md.fromMarkdown('\u0000**unclosed\n```\nunclosed fence'));
+  const huge = Md.fromMarkdown(`# ${'x'.repeat(300)}\n\n${Array.from({ length: 700 }, (_, index) => `- item ${index}`).join('\n')}`);
+  assert.ok(huge.title.length <= 64);
+  assert.ok(huge.blocks.length <= 500);
+});

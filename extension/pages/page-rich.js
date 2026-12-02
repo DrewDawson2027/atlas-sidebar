@@ -11,6 +11,7 @@
 // (highlight) and K (link) format the selection; a toolbar offers the same over a selection.
 import * as Model from './pages-model.js';
 import * as Images from './pages-images.js';
+import * as Md from './pages-markdown.js';
 import { el, openPopover, toast, announce, blockIcon } from './page-ui.js';
 
 const MARK_TAG = Object.freeze({ b: 'strong', i: 'em', u: 'u', s: 's', code: 'code', hl: 'mark' });
@@ -420,6 +421,113 @@ function onKey(event, line, id, ctx) {
   }
 }
 
+const escapePasteText = text => text.replace(/[\\`*_[\]~|#>+.=-]/g, '\\$&');
+const encodePasteHref = href => href.replace(/[()\s]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+
+// Copied HTML is read in an inert document and turned into the small Markdown subset Atlas knows.
+// It is never inserted into the live editor, so markup from another site cannot execute here.
+function htmlInlinePaste(node) {
+  if (node.nodeType === Node.TEXT_NODE) return escapePasteText(node.data);
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  if (/^(UL|OL)$/.test(node.tagName)) return '';
+  const inside = [...node.childNodes].map(htmlInlinePaste).join('');
+  if (!inside) return '';
+  if (/^(STRONG|B)$/.test(node.tagName)) return `**${inside}**`;
+  if (/^(EM|I)$/.test(node.tagName)) return `*${inside}*`;
+  if (/^(S|STRIKE|DEL)$/.test(node.tagName)) return `~~${inside}~~`;
+  if (node.tagName === 'CODE') return `\`${inside.replace(/`/g, '\\`')}\``;
+  if (node.tagName === 'A') {
+    const href = node.getAttribute('href') || '';
+    return href ? `[${inside}](${encodePasteHref(href)})` : inside;
+  }
+  return inside;
+}
+
+function htmlListPaste(list, lines) {
+  const ordered = list.tagName === 'OL';
+  let number = 1;
+  for (const item of [...list.children].filter(child => child.tagName === 'LI')) {
+    const own = [...item.childNodes].filter(node => !(node.nodeType === Node.ELEMENT_NODE && /^(UL|OL)$/.test(node.tagName)));
+    const text = own.map(htmlInlinePaste).join('').trim();
+    const box = item.querySelector('input[type="checkbox"]');
+    if (box) lines.push(`- [${box.checked ? 'x' : ' '}] ${text}`);
+    else lines.push(`${ordered ? `${number}. ` : '- '}${text}`);
+    number += 1;
+    for (const nested of [...item.children].filter(child => /^(UL|OL)$/.test(child.tagName))) htmlListPaste(nested, lines);
+  }
+}
+
+function htmlTablePaste(table, lines) {
+  const rows = [...table.querySelectorAll('tr')].map(row =>
+    [...row.querySelectorAll('th,td')].map(cell => htmlInlinePaste(cell).replace(/\|/g, '\\|').replace(/\n/g, ' ').trim()).join(' | ')
+  ).filter(Boolean);
+  if (!rows.length) return;
+  lines.push(`| ${rows[0]} |`, `| ${rows[0].split('|').map(() => '---').join(' | ')} |`, ...rows.slice(1).map(row => `| ${row} |`), '');
+}
+
+function htmlBlockPaste(node, lines) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = escapePasteText(node.data).trim();
+    if (text) lines.push(text, '');
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  const tag = node.tagName;
+  if (/^H[1-3]$/.test(tag)) { lines.push(`${'#'.repeat(Number(tag[1]))} ${htmlInlinePaste(node)}`, ''); return; }
+  if (tag === 'P' || tag === 'DIV') {
+    if ([...node.children].some(child => /^(H[1-3]|P|DIV|UL|OL|TABLE|PRE|BLOCKQUOTE|HR)$/.test(child.tagName))) {
+      for (const child of node.childNodes) htmlBlockPaste(child, lines);
+    } else {
+      const text = htmlInlinePaste(node).trim();
+      if (text) lines.push(text, '');
+    }
+    return;
+  }
+  if (/^(UL|OL)$/.test(tag)) { htmlListPaste(node, lines); lines.push(''); return; }
+  if (tag === 'BLOCKQUOTE') {
+    const text = htmlInlinePaste(node).trim();
+    if (text) lines.push(...text.split('\n').map(part => `> ${part}`), '');
+    return;
+  }
+  if (tag === 'PRE') { lines.push('```', ...node.textContent.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n'), '```', ''); return; }
+  if (tag === 'TABLE') { htmlTablePaste(node, lines); return; }
+  if (tag === 'HR') { lines.push('---', ''); return; }
+  for (const child of node.childNodes) htmlBlockPaste(child, lines);
+}
+
+function markdownFromHtml(html) {
+  const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const lines = [];
+  for (const child of parsed.body.childNodes) htmlBlockPaste(child, lines);
+  return lines.join('\n');
+}
+
+function insertPastedBlocks(ctx, line, id, blocks) {
+  if (!blocks.length) return false;
+  const runs = readRuns(line);
+  const last = blocks[blocks.length - 1].id;
+  const done = ctx.commit(doc => {
+    let next = Model.setRuns(doc, id, runs);
+    let index = next.blocks.findIndex(entry => entry.id === id);
+    if (index < 0) return doc;
+    const empty = !runs.length;
+    if (empty) {
+      next = Model.removeBlock(next, id);
+      if (index > next.blocks.length) index = next.blocks.length;
+    } else index += 1;
+    for (const block of blocks) {
+      next = Model.insertBlock(next, block, index);
+      index += 1;
+    }
+    return next;
+  }, { focus: `rt:${last}` });
+  if (done) {
+    focusLine(last, Infinity);
+    announce('Pasted');
+  }
+  return done;
+}
+
 function onPaste(event, line, id, ctx) {
   const data = event.clipboardData;
   if (!data) return;
@@ -437,8 +545,21 @@ function onPaste(event, line, id, ctx) {
     });
     return;
   }
-  // Pasted text comes in plain: line breaks kept, any formatting from the source dropped.
   const text = (data.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+  const html = data.getData('text/html') || '';
+  let markdown = '';
+  // ChatGPT and Claude put Markdown in text/plain. When only HTML carries the structure,
+  // read that structure from an inert copy instead of dropping it.
+  if (Md.looksLikeMarkdown(text)) markdown = text;
+  else if (/<(h[1-3]|ul|ol|table|pre|blockquote|hr)\b/i.test(html)) {
+    const fromHtml = markdownFromHtml(html);
+    if (Md.looksLikeMarkdown(fromHtml)) markdown = fromHtml;
+  }
+  if (markdown) {
+    const blocks = Md.fromMarkdown(markdown, { keepFirstHeading: true }).blocks;
+    if (insertPastedBlocks(ctx, line, id, blocks)) return;
+  }
+  // Single-line text, and multi-line text with no Markdown shape, paste exactly where the caret is.
   if (!text) return;
   const at = caretOffsets(line) || { start: 0, end: 0 };
   const runs = readRuns(line);
