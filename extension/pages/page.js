@@ -14,6 +14,7 @@ import { renderTable } from './page-table.js';
 import { renderText, renderList, nameField, caretToEnd } from './page-blocks.js';
 import * as Rich from './page-rich.js';
 import * as Folder from './pages-folder.js';
+import * as Mirror from './pages-mirror.js';
 import * as Reminders from './pages-reminders.js';
 
 const $ = id => document.getElementById(id);
@@ -25,7 +26,7 @@ const state = {
   mode: 'loading', id: null, url: null, doc: null, stored: null, pending: 0, queue: Promise.resolve(),
   editing: false, adoptTimer: 0, tabs: [], syncedTitle: null, syncedEmoji: null, deletedDoc: null, theme: null,
   failed: false, railTitle: null, railRename: null, reviving: false, reminders: {}, pressing: false,
-  unsaved: new Map()
+  unsaved: new Map(), landed: null, openOps: new Set()
 };
 
 const sig = doc => JSON.stringify({ ...doc, rev: 0 });
@@ -171,11 +172,22 @@ function enqueue(op, wire = null) {
   // worker holds a copy, so a Page that goes away first still keeps it (holdEdits below).
   const key = wire ? `${wire.op}:${wire.block ?? ''}` : null;
   const entry = wire ? { wire } : null;
-  const settle = () => { if (key && state.unsaved.get(key) === entry) { state.unsaved.delete(key); holdEdits(); } };
-  if (key) { state.unsaved.set(key, entry); holdEdits(); }
+  // Any other change (a block added, moved or deleted, a tick, a table) is handed over as the
+  // whole page while it is out (snapshotNow).
+  const token = wire ? null : {};
+  const settle = () => {
+    let changed = false;
+    if (key && state.unsaved.get(key) === entry) { state.unsaved.delete(key); changed = true; }
+    if (token && state.openOps.delete(token)) changed = true;
+    if (changed) holdEdits();
+  };
+  if (token) state.openOps.add(token);
+  if (key) state.unsaved.set(key, entry);
+  if (key || token) holdEdits();
   state.queue = state.queue.then(async () => {
     try {
       const stored = await Store.mutate(storage, state.id, op);
+      if (stored) land(op);
       settle();
       if (stored) state.stored = stored;
       else { state.stored = null; goneElsewhere(); }
@@ -192,6 +204,13 @@ function enqueue(op, wire = null) {
   });
 }
 
+// What the stored page holds, as far as this Page knows: what it loaded or adopted, plus each
+// change of its own once that change has been written. A hand-over to the service worker is laid
+// on the stored page against this copy (pages-keeper.js).
+function land(op) {
+  try { state.landed = Model.normalizeDoc(op(state.landed) || state.landed) || state.landed; } catch { /* the next adopt starts it afresh */ }
+}
+
 // The page was removed by someone else (another tab, the rail): show the deleted state at once,
 // holding the page as it is on screen, edits included, so Undo brings all of it back.
 function goneElsewhere() {
@@ -205,7 +224,7 @@ async function afterDrain() {
   // A change that could not be saved leaves the screen showing what is stored, not the edit.
   if (state.failed) {
     state.failed = false;
-    if (state.stored) { state.doc = state.stored; renderPage(); }
+    if (state.stored) { state.doc = state.stored; state.landed = state.stored; renderPage(); }
   }
   // A rail rename that arrived during the write is applied now; its own write syncs the row.
   if (applyRailRename()) return;
@@ -226,6 +245,7 @@ function adoptIfIdle() {
   if (state.mode !== 'ready' || state.pending || !state.stored || sig(state.stored) === sig(state.doc)) return;
   if (state.editing || state.pressing || overlayOpen() || document.querySelector('dialog[open]')) { state.adoptTimer = setTimeout(adoptIfIdle, 400); return; }
   state.doc = state.stored;
+  state.landed = state.stored;
   renderPage();
 }
 
@@ -253,22 +273,44 @@ function editsNow() {
   }
   return [...edits.values()];
 }
+// The whole page, for what typed text cannot carry (BLD-109): a change still being written
+// (a block added, moved or deleted, a tick, a table), and a table cell or checklist item that is
+// open for typing and not committed yet. null when there is none, so plain typing sends only its
+// small edits. base is the page as storage should hold it, next is the page as it is on screen.
+function snapshotNow() {
+  if (!state.landed || !state.doc) return null;
+  let next = state.doc;
+  const active = document.activeElement;
+  if (active?.matches?.('input.cell-input')) {
+    const cell = active.closest('td[data-col-id]');
+    const row = active.closest('tr[data-row-id]');
+    const section = active.closest('[data-block-id]');
+    if (cell && row && section) next = Model.setCell(next, section.dataset.blockId, row.dataset.rowId, cell.dataset.colId, active.value) || next;
+  } else if (active?.matches?.('input.check-text')) {
+    const item = active.closest('li[data-item-id]');
+    const section = active.closest('[data-block-id]');
+    if (item && section) next = Model.setItem(next, section.dataset.blockId, item.dataset.itemId, { text: active.value }) || next;
+  }
+  if (next === state.doc && !state.openOps.size) return null;
+  return { base: state.landed, next };
+}
 function holdEdits() {
   if (state.mode !== 'ready' || !state.id) return;
   const edits = editsNow();
+  const snapshot = snapshotNow();
   // Nothing typed and nothing held: no port, no message.
-  if (!edits.length && !keeper.held) return;
+  if (!edits.length && !snapshot && !keeper.held) return;
   try {
     if (!keeper.port) {
       keeper.port = chrome.runtime.connect({ name: 'atlas.page.keeper' });
       keeper.port.onDisconnect.addListener(() => {
         keeper.port = null; keeper.held = false;
         // The service worker went idle with words still unsaved: hand them over again.
-        if (editsNow().length) setTimeout(holdEdits, 250);
+        if (editsNow().length || snapshotNow()) setTimeout(holdEdits, 250);
       });
     }
-    keeper.port.postMessage({ pageId: state.id, edits });
-    keeper.held = edits.length > 0;
+    keeper.port.postMessage({ pageId: state.id, edits, snapshot });
+    keeper.held = edits.length > 0 || Boolean(snapshot);
   } catch { keeper.port = null; keeper.held = false; }
 }
 // Typing anywhere in the Page updates what the service worker holds; leaving a field does too,
@@ -876,6 +918,7 @@ async function openDoc(found) {
   if (railTitle && railTitle !== Rail.cleanTitle(doc.title, 'Untitled')) doc = (await Store.mutate(storage, doc.id, current => Model.setTitle(current, railTitle))) || doc;
   state.doc = doc;
   state.stored = doc;
+  state.landed = doc;
   state.syncedTitle = doc.title;
   state.syncedEmoji = doc.emoji;
   state.mode = 'ready';
@@ -943,9 +986,7 @@ async function mirrorNow() {
   const doc = await Store.read(storage, state.id).catch(() => null);
   if (!doc) return;
   try {
-    // Pages deleted anywhere (here, the rail, Ask) leave the folder for its Atlas trash folder.
-    await Folder.tidyDeleted(folder.handle, storage).catch(() => {});
-    await Folder.writePage(folder.handle, storage, doc);
+    await Mirror.mirrorPage(folder.handle, storage, doc);
   } catch (error) {
     folder.status = await Folder.permission(folder.handle);
     showFolderBar();

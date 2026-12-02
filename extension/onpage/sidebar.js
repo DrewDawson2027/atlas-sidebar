@@ -146,11 +146,15 @@ function isExpanded(id) {
 // The projects service lists only projects' Pages. Every other Page (imported, added through the
 // notes folder, left by a removed project) would have no way in, so the sidebar keeps a light
 // index of every stored Page (id, title, last edit) itself: read once, then kept current from
-// storage changes, which carry the new Page anyway.
+// storage changes, which carry the new Page anyway. Reading means fetching every full Page, so
+// the first drawing never waits for it: the list is drawn from the projects, the index is read
+// after (BLD-109) and the list is drawn again with the Pages section when it is ready.
 const PAGE_KEY = 'atlas.page.';
 const NOTES_KEY = ':pages'; // in `expanded`: the loose Pages list shows all, not the first few
 const NOTES_SHOWN = 5;
 let allPages = null; // Map id -> { id, title, updatedAt }
+let indexing = null; // the read in progress, so two refreshes do not start two
+let heardWhileIndexing = []; // storage changes that arrived during that read
 const pageEntry = (id, doc) => (doc && typeof doc === 'object' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/.test(id)
   ? { id, title: typeof doc.title === 'string' && doc.title.trim() ? doc.title : 'Untitled', updatedAt: Number(doc.updatedAt) || 0 } : null);
 async function loadAllPages() {
@@ -166,9 +170,18 @@ async function loadAllPages() {
     if (entry) next.set(entry.id, entry);
   }
   allPages = next;
+  // Changes that arrived while reading may be newer than what was read: apply them on top.
+  const heard = heardWhileIndexing;
+  heardWhileIndexing = [];
+  for (const changes of heard) pagesChanged(changes);
+}
+function indexPages() {
+  if (allPages || indexing) return indexing;
+  indexing = loadAllPages().catch(() => { allPages = new Map(); }).finally(() => { indexing = null; });
+  return indexing;
 }
 function pagesChanged(changes) {
-  if (!allPages) return;
+  if (!allPages) { if (indexing) heardWhileIndexing.push(changes); return; }
   for (const [key, change] of Object.entries(changes)) {
     if (!key.startsWith(PAGE_KEY)) continue;
     const id = key.slice(PAGE_KEY.length);
@@ -187,14 +200,17 @@ function loosePages() {
 async function refresh() {
   if (document.visibilityState !== 'visible') { dirty = true; return; }
   dirty = false;
-  if (!allPages) await loadAllPages().catch(() => { allPages = new Map(); });
   try {
     state = await send('atlas.projects.state');
     sidebar = state.sidebar || sidebar;
   } catch { /* error shown in the footer */ }
+  render();
+  // What the first drawing does not need comes after it. The index is started only now: it reads
+  // every full Page, and storage answers one big read before the small ones queued behind it.
+  const indexed = allPages ? null : indexPages();
   recall = await readRecall();
   renderRecall();
-  render();
+  if (indexed) { await indexed; render(); }
 }
 let timer = 0;
 function soon(ms = 150) { clearTimeout(timer); timer = setTimeout(refresh, ms); }
