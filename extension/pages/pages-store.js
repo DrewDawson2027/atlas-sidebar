@@ -8,6 +8,9 @@ import * as Model from './pages-model.js';
 import * as Images from './pages-images.js';
 import * as Rail from '../native-rail/rail-model.js';
 import * as RailStore from '../native-rail/rail-store.js';
+import * as Projects from '../projects/projects-model.js';
+import * as Trash from '../safety/trash.js';
+import { same, withProjectLock } from '../safety/records.js';
 
 export const PAGE_LOCK = 'atlas.pages.write';
 export const KEY_PREFIX = 'atlas.page.';
@@ -98,7 +101,9 @@ export async function readLastBlock(storage, id) {
 }
 export async function writeLastBlock(storage, id, blockId) {
   if (!validId(id) || !validId(blockId)) return;
-  await storage.set({ [lastKeyOf(id)]: blockId });
+  await withPageLock(async () => {
+    if (await read(storage, id)) await storage.set({ [lastKeyOf(id)]: blockId });
+  });
 }
 
 export function remove(storage, id, options) {
@@ -178,16 +183,106 @@ export async function createPage(runtime, storage, template = 'blank', { title }
   return { doc: stored, item, url };
 }
 
-// Removes the page and its row. Resolves with what undo needs.
-export async function deletePage(runtime, storage, id) {
-  const url = pageUrl(runtime, id);
-  const doc = await remove(storage, id);
-  await removeRailItem(storage, url);
-  return doc;
+// Trash, Page, membership and rail changes all happen with Projects -> Page -> Rail.
+const withMembership = task => withProjectLock(() => withPageLock(task));
+const projectsIn = async storage => Projects.normalize((await storage.get(Projects.STORAGE_KEY))[Projects.STORAGE_KEY]);
+
+export function deletePage(runtime, storage, id) {
+  return withMembership(async () => {
+    const doc = await read(storage, id);
+    const url = pageUrl(runtime, id);
+    const model = await projectsIn(storage);
+    const prior = (await Trash.list(storage)).find(row => row.kind === 'page' && row.doc?.id === id
+      && !row.restoredId && (!doc || same(row.doc, doc)));
+    if (!doc && !prior) return null;
+    await RailStore.transact(storage, async railModel => {
+      const rail = railItemFor(railModel, url);
+      if (doc) {
+        const projectIds = Projects.ordered(model).filter(p => p.pageIds.includes(id)).map(p => p.id);
+        const found = rail && Rail.findItem(railModel, rail.id);
+        const section = rail && Rail.sectionOf(railModel, rail.id);
+        const index = found && (found.parent ? found.index : found.index - railModel.items.findIndex(r => r.id === `section-${section}`) - 1);
+        if (!prior || !same(prior.rail, rail) || !same(prior.projectIds, projectIds) || prior.index !== (found ? index : undefined)) {
+          await Trash.put(storage, { id: globalThis.crypto.randomUUID(), kind: 'page', at: Date.now(), title: doc.title,
+            doc, rail, projectIds, ...(found ? { index, section, ...(found.parent ? { parentId: found.parent.id } : {}) } : {}) });
+        }
+      }
+      // A retry can finish removing the rail and membership even after the page is gone.
+      await storage.remove([keyOf(id), lastKeyOf(id)]);
+      const next = Projects.removePage(model, id);
+      if (next !== model) await storage.set({ [Projects.STORAGE_KEY]: next });
+      return rail ? Rail.removeItem(railModel, rail.id) : railModel;
+    });
+    return doc;
+  });
 }
 
-export async function restorePage(runtime, storage, doc) {
-  const stored = await create(storage, doc);
-  await ensureRailItem(storage, stored, pageUrl(runtime, stored.id));
-  return stored;
+async function restoreRailItem(storage, doc, url, row) {
+  const rail = row?.rail;
+  if (!rail) return ensureRailItem(storage, doc, url);
+  const { item } = await RailStore.transact(storage, model => {
+    const existing = railItemFor(model, url);
+    if (existing) return { model, item: existing };
+    const parent = row.parentId && Rail.findItem(model, row.parentId)?.item;
+    const target = parent?.kind === 'folder' && parent.children.length < Rail.MAX_CHILDREN
+      ? { parentId: parent.id, index: row.index }
+      : { section: row.section || 'pages', index: row.index };
+    return Rail.addItem(model, { ...rail, kind: 'page', url }, target,
+      { makeId: () => Rail.findItem(model, rail.id) ? Rail.defaultMakeId('page') : rail.id });
+  });
+  return item;
+}
+
+// The destination is journaled with the Page and its memberships in one storage write.
+// A retry after failure to restore the rail or drop trash finishes the same copy.
+async function restoreUnderLock(runtime, storage, doc, row, { undo = false } = {}) {
+  const retry = validId(row?.restoredId);
+  let id = retry ? row.restoredId : doc.id;
+  const raw = (await storage.get(keyOf(id)))[keyOf(id)];
+  let stored = Model.normalizeDoc(raw);
+  if (!retry && raw !== undefined && !undo) {
+    do { id = Model.makeId('page'); } while ((await storage.get(keyOf(id)))[keyOf(id)] !== undefined);
+    stored = null;
+  }
+  const model = await projectsIn(storage);
+  let next = model;
+  for (const pid of row?.projectIds || []) if (Projects.get(next, pid)) next = Projects.addPage(next, pid, id);
+  const writes = {};
+  if (next !== model) writes[Projects.STORAGE_KEY] = next;
+  if (!stored) {
+    const { doc: clean, entries } = await Images.hoistImages(storage, Model.normalizeDoc({ ...doc, id }));
+    clean.createdAt ||= Date.now();
+    clean.updatedAt ||= clean.createdAt;
+    stored = clean;
+    Object.assign(writes, entries, { [keyOf(id)]: clean });
+  }
+  if (row && row.restoredId !== id) writes[Trash.PREFIX + row.id] = { ...row, restoredId: id };
+  if (Object.keys(writes).length) await storage.set(writes);
+  const url = pageUrl(runtime, id);
+  const item = await restoreRailItem(storage, stored, url, row);
+  const confirmed = await read(storage, id);
+  if (!same(confirmed, stored) || !item || !same(item, await findRailItem(storage, url)) ||
+      (next !== model && !same(next, await projectsIn(storage)))) {
+    throw new Error('Could not verify the restored page. It is still in Recently removed.');
+  }
+  if (row) await Trash.drop(storage, row.id);
+  return confirmed;
+}
+
+export function restorePage(runtime, storage, doc) {
+  return withMembership(async () => {
+    // Another editor may have saved a newer revision before deleting. The trash row has
+    // the last saved document, while the deleted banner can hold a slightly older copy.
+    const row = (await Trash.list(storage)).find(row => row.kind === 'page' && row.doc?.id === doc.id);
+    const original = row?.doc || doc;
+    const stillThere = row && same(await read(storage, doc.id), original);
+    return restoreUnderLock(runtime, storage, original, row, { undo: !row || stillThere });
+  });
+}
+
+export async function restoreTrashedPage(runtime, storage, row) {
+  // Caller holds Projects -> Page so it can re-read and route the trash row safely.
+  const doc = Model.normalizeDoc(row.doc);
+  if (!doc || !validId(doc.id)) throw new Error('This removed page could not be read.');
+  return restoreUnderLock(runtime, storage, doc, row);
 }

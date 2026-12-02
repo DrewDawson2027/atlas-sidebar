@@ -112,6 +112,7 @@ function cleanProject(value, id) {
   return {
     id,
     title: cleanTitle(value.title),
+    next: cleanTitle(value.next, 200),
     color: COLORS.includes(value.color) ? value.color : 'grey',
     tabs,
     pageIds,
@@ -132,7 +133,7 @@ export function normalize(value) {
     if (Object.keys(projects).length >= MAX_PROJECTS) break;
   }
   const seen = new Set();
-  const order = (Array.isArray(value.order) ? value.order : []).filter(id => projects[id] && !seen.has(id) && seen.add(id));
+  const order = (Array.isArray(value.order) ? value.order : []).filter(id => typeof id === 'string' && Object.hasOwn(projects, id) && !seen.has(id) && seen.add(id));
   for (const id of Object.keys(projects)) if (!seen.has(id)) order.push(id);
   return { version: VERSION, order, projects };
 }
@@ -142,7 +143,7 @@ export function ordered(model) {
 }
 
 export function get(model, id) {
-  return model.projects[id] || null;
+  return Object.hasOwn(model.projects, id) ? model.projects[id] : null;
 }
 
 function put(model, project) {
@@ -155,6 +156,14 @@ export function create(model, { title = '', color = 'grey', tabs = [], restore =
   if (model.order.length >= MAX_PROJECTS) throw new ProjectsError(`Atlas keeps up to ${MAX_PROJECTS} projects.`);
   const project = cleanProject({ title, color, tabs: tabs.map(t => cleanTab(t, { newTabPage })).filter(Boolean), restore, createdAt: now, updatedAt: now }, id);
   return { model: put(model, project), project };
+}
+
+// Recently removed restores the entire record, not just the fields for a new project.
+export function restoreProject(model, project, { id = project?.id, index } = {}) {
+  if (model.order.length >= MAX_PROJECTS) throw new ProjectsError(`Atlas keeps up to ${MAX_PROJECTS} projects. Remove one before restoring this project.`);
+  const clean = cleanProject(project, id);
+  if (typeof id !== 'string' || !/^p_[a-z0-9_]{1,40}$/i.test(id) || !clean || get(model, id)) throw new ProjectsError('This removed project could not be restored.');
+  return move(put(model, clean), id, index);
 }
 
 // A change to a project's tabs keeps what they were as an earlier point, unless the newest
@@ -178,7 +187,7 @@ export function update(model, id, patch, { now = Date.now() } = {}) {
 
 // Bring a project back to an earlier point: its tabs become that point's tabs, and the tabs
 // it had become a point of their own, so the choice can be undone the same way. Pages are
-// never dropped; a Page made after that point stays in the project.
+// never dropped; a Page made after that point stays in the project. So does its next step.
 export function rewind(model, id, at, { now = Date.now() } = {}) {
   const current = model.projects[id];
   if (!current) throw new ProjectsError('That project is gone.');
