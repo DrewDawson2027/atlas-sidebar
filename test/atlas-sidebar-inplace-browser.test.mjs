@@ -49,8 +49,11 @@ test('sidebar: New project, the folded "+" and a Page row open no tab', { skip }
   const labels = await side.$$eval('#list > section > .label', els => els.map(el => el.textContent.trim()));
   assert.deepEqual(labels, ['Projects', 'Pages', 'Tabs'], 'one section each, in this order');
   assert.deepEqual(await side.$$eval('#list > section > .label + .addrow', els => els.map(el => el.textContent.trim())), ['New project', 'New Page', 'New tab'], 'each starts with its own New row');
-  await side.$eval('[data-act="newloose"]', el => el.click());
+  const pageCount = () => seed.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith('atlas.page.')).length);
+  const pagesBefore = await pageCount();
+  await side.$eval('[data-act="newloose"]', el => { el.click(); el.click(); });
   await sleep(800);
+  assert.equal(await pageCount() - pagesBefore, 1, 'a double click makes one Page');
   const loose = (await read(seed, 'atlas.sidebar')).note;
   assert.match(loose || '', /\S/, 'New Page opens a Page beside the site');
   await side.waitForSelector(`section.notesec [data-page="${loose}"]`);

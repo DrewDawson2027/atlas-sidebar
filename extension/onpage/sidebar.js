@@ -396,7 +396,7 @@ function pinnedTiles() {
   const tabs = (state?.loose || []).filter(t => t.pinned);
   if (!tabs.length) return '';
   const here = state?.here?.tabId;
-  return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<div class="tilebox"><button class="tile${t.id === here ? ' active' : ''}" type="button" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button><button class="unpin" type="button" data-act="unpin" data-tab="${t.id}" title="Unpin" aria-label="Unpin ${esc(tabTitle(t))}">${svg('unpin')}</button></div>`).join('')}</div>`;
+  return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<div class="tilebox"><button class="tile${t.id === here ? ' active' : ''}" type="button" draggable="true" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button><button class="unpin" type="button" data-act="unpin" data-tab="${t.id}" title="Unpin" aria-label="Unpin ${esc(tabTitle(t))}">${svg('unpin')}</button></div>`).join('')}</div>`;
 }
 
 // Every other tab open in this window that is in no project (BLD-85). A row switches to its tab, its x
@@ -768,6 +768,7 @@ document.addEventListener('pointerdown', event => {
 
 // ---- clicks ----------------------------------------------------------------------------
 
+let makingPage = false;
 async function act(el, event) {
   const a = el.dataset.act;
   const id = el.dataset.id || el.closest('[data-proj]')?.dataset.proj;
@@ -794,10 +795,20 @@ async function act(el, event) {
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
     // A Page in no project, made the way Import makes one, opens in the note panel like any other.
+    // A double click makes one Page, and a failure says so in the footer.
     case 'newloose': {
-      const { createPage } = await import('../pages/pages-store.js');
-      const { doc } = await createPage(chrome.runtime, chrome.storage.local, 'blank');
-      await send('atlas.sidebar.set', { note: doc.id });
+      if (makingPage) return;
+      makingPage = true;
+      try {
+        const { createPage } = await import('../pages/pages-store.js');
+        const { doc } = await createPage(chrome.runtime, chrome.storage.local, 'blank');
+        await send('atlas.sidebar.set', { note: doc.id });
+      } catch (e) {
+        error = e?.message || 'Atlas could not make a Page.';
+        renderFoot();
+      } finally {
+        makingPage = false;
+      }
       return;
     }
     case 'lpage': await send('atlas.sidebar.set', { note: el.dataset.page }); return;
@@ -945,7 +956,7 @@ function markDrop(section) {
   dropProj?.classList.add('drop');
 }
 list.addEventListener('dragstart', event => {
-  const row = event.target.closest?.('.trow.loose');
+  const row = event.target.closest?.('.trow.loose, .tile');
   if (!row) return;
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData(TAB_TYPE, row.dataset.tab);

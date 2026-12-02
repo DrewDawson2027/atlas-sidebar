@@ -115,6 +115,15 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       assert.ok(await until(() => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).active, mailId)), 'its tile switches to it');
       await sleep(1500); // the switch's own refresh is over, so only the unpin can bring the row back
       const unpin = `.unpin[data-tab="${mailId}"]`;
+      // Unseen, Unpin takes no taps, and the tile can still be dragged onto a project like a row.
+      await mail.mouse.move(700, 500);
+      assert.ok(await until(() => mailFrame.$eval(unpin, el => getComputedStyle(el).pointerEvents === 'none')), 'a hidden Unpin takes no taps');
+      const dragged = await mailFrame.$eval(tile, el => {
+        const dataTransfer = new DataTransfer();
+        el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+        return { draggable: el.draggable, types: [...dataTransfer.types] };
+      });
+      assert.ok(dragged.draggable && dragged.types.some(type => type !== 'text/plain'), `a tile drags as a tab: ${JSON.stringify(dragged)}`);
       await mailFrame.hover(tile);
       assert.ok(await until(() => mailFrame.$eval(unpin, el => getComputedStyle(el).opacity === '1')), 'Unpin shows when you point at the tile');
       assert.ok(await mailFrame.$eval(unpin, el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), 'and nothing covers it');
