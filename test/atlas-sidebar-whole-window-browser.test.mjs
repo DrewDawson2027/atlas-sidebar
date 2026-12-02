@@ -6,8 +6,8 @@
 //    ESPN's), and a clipped carousel track is left alone;
 //  - where the site hides sideways overflow and would lose content, its media queries are raised by
 //    Atlas's width, so it picks the layout for the room beside Atlas (a stylesheet added later too);
-//  - where the page can still scroll sideways, they are raised too when that helps (MDN, BLD-107); the
-//    Wikipedia case, where it would stack panels above the heading, is in the wide-sites test;
+//  - where the page can still scroll sideways, its media queries are left as they are (raising them
+//    while its scripts still see the whole window is worse there: Wikipedia stacks its pinned contents);
 //  - hiding Atlas puts every query and width back.
 // Skipped when puppeteer-core or the browser is not installed.
 import http from 'node:http';
@@ -129,7 +129,7 @@ test('a site that hides sideways overflow gets the layout for the room beside At
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 
-test('a site that can still scroll sideways gets the layout for the room beside Atlas too, when that makes it fit', { skip, timeout: 90_000 }, async () => {
+test('a site that can still scroll sideways keeps its own media queries; only window-wide boxes are narrowed', { skip, timeout: 90_000 }, async () => {
   const server = await site();
   const url = `http://127.0.0.1:${server.address().port}/visible`;
   try {
@@ -139,17 +139,16 @@ test('a site that can still scroll sideways gets the layout for the room beside 
         await chrome.storage.local.set({ 'atlas.page.n1': Model.blankPage({ id: 'n1', title: 'Notes' }), 'atlas.sidebar': s });
       }, NOTE);
       const tab = await open(browser, url);
-      const m = await until(async () => { const v = await measure(tab); return v.edge === 352 && v.sideways === 0 ? v : null; }) || await measure(tab);
-      assert.equal(m.rules[0], '(min-width: calc(1552px))', 'its breakpoints are raised by Atlas\'s width');
-      assert.equal(m.toc, 'none', 'the site picks its layout for 1088');
+      const m = await until(async () => { const v = await measure(tab); return v.edge === 352 && v.wide.length ? v : null; }) || await measure(tab);
+      assert.deepEqual(m.rules, OWN_RULES, 'the site\'s media queries are untouched');
+      assert.equal(m.toc, 'block', 'it keeps the layout its scripts expect for the window');
       assert.deepEqual([m.top.left, m.top.right], [352, m.width], 'the 100vw header still ends at the window\'s edge');
       assert.deepEqual(m.wide, ['ad', 'adbox', 'top']);
       assert.deepEqual([m.ad.left, m.ad.right], [352, m.width], 'the ad frame, centred in its slot, no longer hangs off either side');
-      assert.equal(m.sideways, 0, 'nothing scrolls sideways');
+      assert.equal(m.sideways, 1200 - 1088, 'what does not fit can be scrolled to, as the site\'s own layout');
       await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: false } }));
       const off = await until(async () => { const v = await measure(tab); return v.edge === 0 && !v.wide.length ? v : null; }) || await measure(tab);
       assert.deepEqual([off.top.left, off.top.right], [0, 1440], 'hidden: the header is window-wide again');
-      assert.deepEqual(off.rules, OWN_RULES, 'hidden: its media queries are its own again');
     });
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
