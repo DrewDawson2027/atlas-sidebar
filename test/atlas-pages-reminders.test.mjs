@@ -71,14 +71,17 @@ function fakeApi() {
     async clear() { return true; }
   };
   const create = chrome.tabs.create?.bind(chrome.tabs);
-  chrome.tabs.create = async info => { opened.push(info.url); return create ? create(info) : { id: 1 }; };
+  chrome.tabs.create = async info => { opened.push(info.url); return create({ windowId: 1, ...info }); };
   return { chrome, shown, opened, onClicked, onClosed };
 }
 
 const seedPage = (chrome, doc) => chrome.storage.local.set({ [`atlas.page.${doc.id}`]: { schema: 2, rev: 1, emoji: '📚', cover: '', updatedAt: doc.updatedAt || WED, ...doc } });
 
-test('setting a reminder stores it and arms a Chrome alarm; the alarm shows a notification and a click opens the Page', async () => {
+test('setting a reminder stores it and arms a Chrome alarm; the alarm shows a notification and a click opens the Page', async t => {
+  let now = WED;
+  t.mock.method(Date, 'now', () => now);
   const { chrome, shown, opened, onClicked } = fakeApi();
+  chrome.seed([{ focused: true, tabs: [{ active: true }] }]);
   await seedPage(chrome, { id: 'th', title: 'Thesis Hub', blocks: [{ id: 'b1', kind: 'todo', done: false, runs: [{ text: 'Ask Professor Kim about the 2006 data before Friday' }] }] });
   R.initRemindersBackground(chrome);
   const found = first('Ask Professor Kim about the 2006 data before Friday');
@@ -87,6 +90,7 @@ test('setting a reminder stores it and arms a Chrome alarm; the alarm shows a no
   assert.equal(alarm.when, at(11, 19));
   assert.deepEqual(Object.keys(await R.remindersFor(chrome.storage.local, 'th')), ['b1']);
 
+  now = record.at;
   chrome.alarms.fire(`${R.ALARM_PREFIX}${record.id}`);
   for (let tries = 0; tries < 50 && !shown.length; tries += 1) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(shown.length, 1);
@@ -97,11 +101,7 @@ test('setting a reminder stores it and arms a Chrome alarm; the alarm shows a no
   onClicked.listeners[0](shown[0].id);
   for (let tries = 0; tries < 50 && !opened.length; tries += 1) await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual(opened, ['chrome-extension://atlas/pages/page.html?id=th']);
-  for (let tries = 0; tries < 50; tries += 1) {
-    if (!Object.keys(await R.remindersFor(chrome.storage.local, 'th')).length) break;
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  assert.deepEqual(await R.remindersFor(chrome.storage.local, 'th'), {}, 'a clicked reminder is done');
+  assert.equal((await R.remindersFor(chrome.storage.local, 'th')).b1.due, record.at, 'clicking leaves it due');
 });
 
 test('one reminder per line: setting it again replaces the old alarm, and clearing removes both', async () => {
@@ -115,11 +115,14 @@ test('one reminder per line: setting it again replaces the old alarm, and cleari
   assert.deepEqual(await R.remindersFor(chrome.storage.local, 'p'), {});
 });
 
-test('a reminder for a line that was deleted still fires with the words saved when it was set', async () => {
+test('a reminder for a line that was deleted still fires with the words saved when it was set', async t => {
+  let now = WED;
+  t.mock.method(Date, 'now', () => now);
   const { chrome, shown } = fakeApi();
   await seedPage(chrome, { id: 'g', title: 'Groceries', blocks: [] });
   R.initRemindersBackground(chrome);
   const record = await R.setReminder(chrome.storage.local, chrome.alarms, { pageId: 'g', blockId: 'gone', text: 'buy milk tomorrow', phrase: 'tomorrow', at: at(11, 19) }, { now: WED });
+  now = record.at;
   chrome.alarms.fire(`${R.ALARM_PREFIX}${record.id}`);
   for (let tries = 0; tries < 50 && !shown.length; tries += 1) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(shown[0].title, 'buy milk tomorrow');
@@ -176,7 +179,8 @@ test('a note naming a site without its subdomain counts there, and never on an u
 
 test('after a browser restart that dropped alarms, starting the background arms every waiting reminder again', async () => {
   const { chrome } = fakeApi();
-  // A time still ahead of the real clock: a past one is armed for a second from now instead.
+  await seedPage(chrome, { id: 'p', blocks: [] });
+  // A time still ahead of the real clock: a past one would be processed immediately.
   const later = Date.now() + 3 * 86400000;
   await chrome.storage.local.set({ [R.REMINDERS_KEY]: { r1: { id: 'r1', pageId: 'p', blockId: 'b', text: 'x by Friday', phrase: 'by Friday', at: later } } });
   R.initRemindersBackground(chrome);

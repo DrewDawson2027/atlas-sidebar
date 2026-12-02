@@ -20,6 +20,7 @@
 // arrives on onMessageExternal and only that extension's id is accepted. pageId is the page id
 // (the ?id= of its address), not a rail row id. createAskPage() is what the layouts.createPage
 // tool calls: it makes a page from a title and a few plain sections.
+//   atlas.reminders.*: the reminder queue and actions, also private to Atlas pages.
 import * as Model from './pages-model.js';
 import * as Rail from '../native-rail/rail-model.js';
 import * as Store from './pages-store.js';
@@ -39,7 +40,7 @@ export const ASK_EXTENSION_ID = 'dkfpkppljncidmdpdbombpbmipaigljb';
 export const ASK_CREATED_KEY = 'atlas.ask.createdPages';
 const ASK_CREATED_LIMIT = 200;
 
-let started = false;
+const started = new WeakSet();
 
 function refusal(message) {
   return Object.assign(new Error(message), { refusal: true });
@@ -193,14 +194,39 @@ export async function createAskPage(api, args) {
   return { pageId: stored.id, title: stored.title, url };
 }
 
+// Keep restoration and worker startup on the same catch-up path.
+export const rearm = Reminders.rearm;
+
+// Only these commands are messages, not arbitrary properties on a handler object.
+const REMINDER_MESSAGES = new Map([
+  ['atlas.reminders.list', async api => ({ ...await Reminders.list(api.storage.local) })],
+  ['atlas.reminders.addTab', async (api, message) => ({ reminder: await Reminders.addTab(message, api) })],
+  ['atlas.reminders.addSite', async (api, message) => ({ reminder: await Reminders.addSite(message, api) })],
+  ['atlas.reminders.done', async (api, { id }) => ({ updated: await Reminders.done(id, api) })],
+  ['atlas.reminders.snooze', async (api, { id, until }) => ({ updated: await Reminders.snooze(id, until, api) })],
+  ['atlas.reminders.reschedule', async (api, { id, at }) => ({ updated: await Reminders.reschedule(id, at, api) })],
+  ['atlas.reminders.remove', async (api, { id }) => ({ removed: await Reminders.remove(id, api) })],
+  ['atlas.reminders.presets', () => ({ presets: Reminders.presets() })],
+  ['atlas.reminders.forSite', async (api, { url }) => ({ reminders: await Reminders.dueForSite(api.storage.local, url) })]
+]);
+
 export function initPagesBackground(api = globalThis.chrome) {
-  if (started || !api?.runtime?.id || !api.storage?.local || !api.runtime.onMessage) return false;
-  started = true;
+  if (!api?.runtime?.id || !api.storage?.local || !api.runtime.onMessage || started.has(api)) return false;
+  started.add(api);
   Rail.setOwnExtensionId(api.runtime.id);
   // Pictures no page uses any more, a week after they were last saved (pages-images.js).
   void Store.withPageLock(() => Images.sweepImages(api.storage.local)).catch(() => {});
-  // Reminders set from dates in a Page (pages-reminders.js).
+  // A content script carries our extension ID too; its website URL still can't use this queue.
   Reminders.initRemindersBackground(api);
+  api.runtime.onMessage.addListener((message, sender, respond) => {
+    const command = REMINDER_MESSAGES.get(message?.type);
+    if (!command) return false;
+    (async () => {
+      if (!trustedSender(api, sender)) throw refusal('Only Atlas pages can use reminders.');
+      return { ok: true, ...await command(api, message) };
+    })().then(respond, error => respond({ ok: false, error: { message: error?.message || 'The reminder could not be updated.', refusal: error?.refusal === true } }));
+    return true;
+  });
   // "From your notes": the sidebar on a site asks for the lines that link to or name it.
   api.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.type !== RECALL_TYPE) return false;
