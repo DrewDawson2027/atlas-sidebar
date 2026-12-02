@@ -292,12 +292,41 @@ function looksSpecial(lines, at) {
   return blank(line) || headingLine(line) || todoLine(line) || bulletLine(line) || quoteLine(line) || dividerLine(line) || fenceLine(line) || tableStart(lines, at) || imageLine(line);
 }
 
+// A paragraph longer than one line may hold is split at line ends (or, for one very long line,
+// at the limit) so none of it is cut.
+export function paragraphChunks(paragraph) {
+  const max = Model.LIMITS.note;
+  const chunks = [];
+  let current = [];
+  let size = 0;
+  for (let line of paragraph) {
+    while (line.length > max) { if (current.length) { chunks.push(current.join('\n')); current = []; size = 0; } chunks.push(line.slice(0, max)); line = line.slice(max); }
+    if (current.length && size + 1 + line.length > max) { chunks.push(current.join('\n')); current = []; size = 0; }
+    size += (current.length ? 1 : 0) + line.length;
+    current.push(line);
+  }
+  if (current.length) chunks.push(current.join('\n'));
+  return chunks;
+}
+
+// Reads the lines into blocks, at most Model.LIMITS.blocks of them. When the page fills up
+// before the text ends, cut says where: { line, lines } (0-based line where reading stopped, and
+// how many lines the text has), so the caller can say how much was kept rather than cut silently
+// (BLD-101). starts[i] is the line blocks[i] came from.
 function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
   const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
+  const starts = [];
   let title = '';
   let emoji = '';
   let at = 0;
+  let cutAt = -1;
+  let clipped = false;
+  const push = (block, line) => {
+    if (blocks.length >= Model.LIMITS.blocks) { if (cutAt < 0) cutAt = line; return; }
+    blocks.push(block);
+    starts.push(line);
+  };
   if (firstHeadingIsTitle) {
     const first = headingLine(lines[0] || '');
     if (first && first[1] === '#') {
@@ -307,7 +336,8 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
       at = 1;
     }
   }
-  while (at < lines.length && blocks.length < Model.LIMITS.blocks) {
+  while (at < lines.length && cutAt < 0) {
+    const start = at;
     const line = lines[at];
     if (blank(line)) { at += 1; continue; }
     const fence = fenceLine(line);
@@ -315,7 +345,7 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
       const marker = fence[1];
       at += 1;
       while (at < lines.length && !lines[at].trimStart().startsWith(marker)) {
-        if (blocks.length < Model.LIMITS.blocks) blocks.push({ id: Model.makeId('block'), kind: 'para', runs: [{ text: lines[at], code: true }] });
+        push({ id: Model.makeId('block'), kind: 'para', runs: [{ text: lines[at], code: true }] }, at);
         at += 1;
       }
       at += 1;
@@ -326,31 +356,32 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
       at += 2;
       while (at < lines.length && lines[at].includes('|') && !blank(lines[at])) { tableLines.push(lines[at]); at += 1; }
       const table = tableBlock(tableLines);
-      if (table) blocks.push(table);
+      if (table && table.rows.length < tableLines.length - 2) clipped = true;
+      if (table) push(table, start);
       continue;
     }
     const image = imageLine(line);
     if (image) {
-      if (/^data:image\//i.test(image.src)) blocks.push({ id: Model.makeId('block'), kind: 'image', src: image.src, caption: image.alt });
-      else if (image.alt.trim()) blocks.push(rich('para', image.alt));
+      if (/^data:image\//i.test(image.src)) push({ id: Model.makeId('block'), kind: 'image', src: image.src, caption: image.alt }, start);
+      else if (image.alt.trim()) push(rich('para', image.alt), start);
       at += 1;
       continue;
     }
     const heading = headingLine(line);
     if (heading) {
-      blocks.push(rich('heading', heading[2], { level: Math.min(3, heading[1].length) }));
+      push(rich('heading', heading[2], { level: Math.min(3, heading[1].length) }), start);
       at += 1;
       continue;
     }
     const todo = todoLine(line);
     if (todo) {
-      blocks.push(rich('todo', todo[2], { done: todo[1].toLowerCase() === 'x' }));
+      push(rich('todo', todo[2], { done: todo[1].toLowerCase() === 'x' }), start);
       at += 1;
       continue;
     }
     const bullet = bulletLine(line);
     if (bullet) {
-      blocks.push(rich('bullet', bullet[2]));
+      push(rich('bullet', bullet[2]), start);
       at += 1;
       continue;
     }
@@ -364,20 +395,26 @@ function parseBlocks(source, { firstHeadingIsTitle = true } = {}) {
         at += 1;
       }
       const split = splitEmoji(parts.join('\n'));
-      blocks.push(rich('callout', split.text, { emoji: split.emoji || '💡' }));
+      push(rich('callout', split.text, { emoji: split.emoji || '💡' }), start);
       continue;
     }
     if (dividerLine(line)) {
-      blocks.push({ id: Model.makeId('block'), kind: 'divider' });
+      push({ id: Model.makeId('block'), kind: 'divider' }, start);
       at += 1;
       continue;
     }
     const paragraph = [line];
     at += 1;
     while (at < lines.length && !looksSpecial(lines, at)) { paragraph.push(lines[at]); at += 1; }
-    blocks.push(rich('para', paragraph.join('\n')));
+    let from = start;
+    for (const chunk of paragraphChunks(paragraph)) {
+      push(rich('para', chunk), from);
+      from += chunk.split('\n').length;
+    }
   }
-  return { title, emoji, blocks };
+  let total = lines.length;
+  while (total > 0 && blank(lines[total - 1])) total -= 1;
+  return { title, emoji, blocks, starts, clipped, cut: cutAt < 0 ? null : { line: cutAt, lines: total } };
 }
 
 // Reads Markdown back into schema-2 rich blocks. The first "# " line is the Page title; callers
@@ -393,7 +430,17 @@ export function fromMarkdown(text, { title = 'Untitled', keepFirstHeading = fals
     emoji: parsed.emoji,
     blocks: parsed.blocks
   });
-  return { title: doc?.title || 'Untitled', emoji: doc?.emoji || '', blocks: doc?.blocks || [] };
+  const blocks = doc?.blocks || [];
+  // cut: the page filled up and reading stopped at a line. clipped: something inside a block
+  // was shortened (a table past its row limit, an over-long heading). Either way the caller says
+  // so (BLD-101). starts lines up with blocks only when the model kept every block.
+  const textOf = list => list.reduce((sum, block) => sum + (Array.isArray(block.runs) ? Model.runsText(block.runs).length : 0), 0);
+  const clipped = parsed.clipped || blocks.length < parsed.blocks.length || textOf(blocks) < textOf(parsed.blocks);
+  return {
+    title: doc?.title || 'Untitled', emoji: doc?.emoji || '', blocks,
+    starts: blocks.length === parsed.blocks.length ? parsed.starts : null,
+    cut: parsed.cut, clipped
+  };
 }
 
 // Paste detection shared by page-rich: one marker line is enough, but a single unmarked line is

@@ -2,7 +2,9 @@
 // onpage/content.js adds to a website. It is an extension page, so it talks to the projects
 // service directly and never touches the website. It draws:
 //   - the projects list: a row per project, the open one expanded with its tabs and Pages,
-//   - search across every project's tabs and Pages,
+//   - Pages in no project (imported notes, notes from the notes folder, Pages of a removed
+//     project) under "Pages" below the projects (BLD-102),
+//   - search across every project's tabs and Pages, and every other Page,
 //   - the folded 52px strip,
 //   - drag to reorder, and a menu per project (rename, color, bring back, close, remove).
 // Width, fold and show/hide live in chrome.storage.local (atlas.sidebar); content.js reads the
@@ -140,9 +142,52 @@ function isExpanded(id) {
   return id === hereId();
 }
 
+// ---- Pages in no project (BLD-102) ---------------------------------------------------
+// The projects service lists only projects' Pages. Every other Page (imported, added through the
+// notes folder, left by a removed project) would have no way in, so the sidebar keeps a light
+// index of every stored Page (id, title, last edit) itself: read once, then kept current from
+// storage changes, which carry the new Page anyway.
+const PAGE_KEY = 'atlas.page.';
+const NOTES_KEY = ':pages'; // in `expanded`: the loose Pages list shows all, not the first few
+const NOTES_SHOWN = 5;
+let allPages = null; // Map id -> { id, title, updatedAt }
+const pageEntry = (id, doc) => (doc && typeof doc === 'object' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/.test(id)
+  ? { id, title: typeof doc.title === 'string' && doc.title.trim() ? doc.title : 'Untitled', updatedAt: Number(doc.updatedAt) || 0 } : null);
+async function loadAllPages() {
+  const local = chrome.storage.local;
+  let found;
+  if (typeof local.getKeys === 'function') {
+    const keys = (await local.getKeys()).filter(key => key.startsWith(PAGE_KEY));
+    found = keys.length ? await local.get(keys) : {};
+  } else found = await local.get(null);
+  const next = new Map();
+  for (const [key, doc] of Object.entries(found)) {
+    const entry = key.startsWith(PAGE_KEY) ? pageEntry(key.slice(PAGE_KEY.length), doc) : null;
+    if (entry) next.set(entry.id, entry);
+  }
+  allPages = next;
+}
+function pagesChanged(changes) {
+  if (!allPages) return;
+  for (const [key, change] of Object.entries(changes)) {
+    if (!key.startsWith(PAGE_KEY)) continue;
+    const id = key.slice(PAGE_KEY.length);
+    const entry = pageEntry(id, change.newValue);
+    if (entry) allPages.set(id, entry);
+    else allPages.delete(id);
+  }
+}
+// Newest first. A Page any project holds (open or closed) is listed under that project instead.
+function loosePages() {
+  if (!allPages || !state) return [];
+  const held = new Set(Object.values(state.model?.projects || {}).flatMap(p => p.pageIds || []));
+  return [...allPages.values()].filter(pg => !held.has(pg.id)).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 async function refresh() {
   if (document.visibilityState !== 'visible') { dirty = true; return; }
   dirty = false;
+  if (!allPages) await loadAllPages().catch(() => { allPages = new Map(); });
   try {
     state = await send('atlas.projects.state');
     sidebar = state.sidebar || sidebar;
@@ -294,7 +339,7 @@ function renderList() {
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
       A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
       Make one here, or <a href="../pages/import.html" data-act="importnotes">import notes</a>.</div>
-      <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${openTabs()}`;
+      <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${loosePagesSection()}${openTabs()}`;
     return;
   }
   const rows = all.map(p => {
@@ -320,7 +365,7 @@ function renderList() {
   // Tabs loading elsewhere refresh the sidebar many times a second. Redrawing the same list would
   // swallow a click landing mid-redraw and wipe a name being typed, so an unchanged list is left alone,
   // and a changed one keeps what was typed in its name box.
-  const html = rows.join('') + adder + openTabs();
+  const html = rows.join('') + adder + loosePagesSection() + openTabs();
   if (list.dataset.drawn === 'list' && drawnList === html) return;
   const old = list.querySelector('input[data-edit]');
   const kept = old && document.activeElement === old ? { kind: old.dataset.edit, value: old.value, start: old.selectionStart, end: old.selectionEnd } : null;
@@ -348,6 +393,25 @@ function openTabs() {
     <div class="label">Open tabs${tabs.length ? `<span class="n">${tabs.length}</span>` : ''}</div>
     ${rows}${more}
     <button class="addrow" type="button" data-act="newtab">${svg('plus')}New tab</button>
+  </section>`;
+}
+
+// Pages in no project, under the projects and above Open tabs, drawn like Open tabs: a thin
+// rule, a label with the count, and the same rows a project's Pages use. Long lists show the
+// newest few and a row that shows the rest.
+function loosePagesSection() {
+  const pages = loosePages();
+  if (!pages.length) return '';
+  const all = expanded[NOTES_KEY] === true;
+  const shown = all ? pages : pages.slice(0, NOTES_SHOWN);
+  const rows = shown.map(pg => `<div class="pgrow loose" data-act="lpage" data-page="${esc(pg.id)}" tabindex="0" role="button" title="${esc(pg.title)}">
+      ${svg('doc')}<span class="ttl">${esc(pg.title)}</span></div>`).join('');
+  const toggle = pages.length > NOTES_SHOWN
+    ? `<button class="addrow" type="button" data-act="morenotes" aria-expanded="${all}">${svg(all ? 'chev' : 'chevr')}${all ? 'Show fewer' : `Show ${pages.length - NOTES_SHOWN} more`}</button>`
+    : '';
+  return `<section class="tabsec notesec" aria-label="Pages in no project">
+    <div class="label">Pages<span class="n">${pages.length}</span></div>
+    ${rows}${toggle}
   </section>`;
 }
 
@@ -504,6 +568,14 @@ function search(text) {
     if (items.length) groups.push({ p, items, open: Boolean(open) });
   }
   groups.sort((a, b) => Number(b.open) - Number(a.open));
+  // Pages in no project, by title or by the words inside them, after the projects.
+  const loosePageItems = [];
+  for (const pg of loosePages()) {
+    const inside = pageHits.q === text ? pageHits.hits[pg.id] : null;
+    if (hit(pg.title)) loosePageItems.push({ kind: 'page', loose: true, title: pg.title, pageId: pg.id, sub: 'Page', blockId: inside?.blockId });
+    else if (inside) loosePageItems.push({ kind: 'page', loose: true, title: pg.title, pageId: pg.id, sub: inside.text, line: true, blockId: inside.blockId });
+  }
+  if (loosePageItems.length) groups.push({ p: { id: '', color: 'grey' }, label: 'Pages', items: loosePageItems, open: false });
   const loose = (state?.loose || []).filter(t => hit(t.title) || hit(t.url))
     .map(t => ({ kind: 'tab', loose: true, title: tabTitle(t), url: t.url, tabId: t.id, sub: `${host(t.url) || 'Chrome'} · open` }));
   if (loose.length) groups.unshift({ p: { id: '', color: 'grey' }, label: 'Open tabs', items: loose, open: true });
@@ -535,7 +607,9 @@ async function openResult(r) {
   else if (r.kind === 'page') {
     // Found by a line inside it: the Page opens at that line.
     if (r.blockId) await chrome.storage.local.set({ [`atlas.pageLast.${r.pageId}`]: r.blockId }).catch(() => {});
-    await send('atlas.projects.openPage', { id: r.p.id, pageId: r.pageId, inPlace: true });
+    // A Page in no project opens the same way, beside the site, without a project to ask.
+    if (r.loose) await send('atlas.sidebar.set', { note: r.pageId });
+    else await send('atlas.projects.openPage', { id: r.p.id, pageId: r.pageId, inPlace: true });
   }
   else await send('atlas.projects.open', { id: r.p.id });
   q.value = '';
@@ -697,6 +771,8 @@ async function act(el, event) {
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
     case 'newpage': await send('atlas.projects.newPage', { id, inPlace: true }); return;
+    case 'lpage': await send('atlas.sidebar.set', { note: el.dataset.page }); return;
+    case 'morenotes': expanded[NOTES_KEY] = expanded[NOTES_KEY] !== true; saveExpanded(); render(); return;
     case 'addtab': expanded[id] = true; saveExpanded(); await send('atlas.projects.addTab', { id }); soon(0); return;
     case 'new': editing = { kind: 'new' }; render(); return;
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
@@ -880,6 +956,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (foldChanged) render();
     if (noteChanged) { renderRecall(); renderStrip(); }
   }
+  pagesChanged(changes);
   if (changes[STORAGE_KEY] || changes[PREFS_KEY] || Object.keys(changes).some(key => key.startsWith('atlas.page.'))) soon();
 });
 for (const ev of [chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onMoved,

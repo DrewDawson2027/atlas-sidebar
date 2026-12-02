@@ -29,18 +29,28 @@ const fileTitle = name => name.replace(/\.(md|markdown|txt)$/i, '').trim() || 'U
 function renderResults(imported, skipped) {
   $('import-results').hidden = !imported.length && !skipped.length;
   $('imported').innerHTML = imported.map(entry =>
-    `<div class="result-row"><a href="${esc(entry.url)}" target="_blank" rel="noopener">${esc(entry.title)}</a></div>`).join('');
+    `<div class="result-row"><a href="${esc(entry.url)}" target="_blank" rel="noopener">${esc(entry.title)}</a>${
+      entry.shortened ? `<span class="why short">${esc(entry.shortened)}</span>` : ''}</div>`).join('');
   $('skipped-box').hidden = !skipped.length;
   $('skipped').innerHTML = skipped.map(entry =>
     `<div class="result-row"><span class="why"><b>${esc(entry.name)}</b> — ${esc(entry.reason)}</span></div>`).join('');
 }
 
+const count = n => n.toLocaleString('en-US');
+// A note too long for one Page is never cut silently (BLD-101): the result row says what was kept.
+function shortenedNote(parsed) {
+  if (parsed.cut) return `Shortened: kept the first ${count(parsed.cut.line)} of ${count(parsed.cut.lines)} lines (a Page holds up to ${count(Model.LIMITS.blocks)} blocks)`;
+  if (parsed.clipped) return `Shortened: part of it was too long to keep whole (a table past ${count(Model.LIMITS.rows)} rows, or a very long line)`;
+  return '';
+}
+
 async function createNote(text, fallbackTitle) {
   const parsed = Md.fromMarkdown(text, { title: fallbackTitle });
   const made = await Store.createPage(chrome.runtime, storage, 'blank', { title: parsed.title });
-  if (!parsed.blocks.length) return made;
+  const shortened = shortenedNote(parsed);
+  if (!parsed.blocks.length) return { ...made, shortened };
   const doc = await Store.mutate(storage, made.doc.id, current => ({ ...current, emoji: parsed.emoji, blocks: parsed.blocks }));
-  return { ...made, doc: doc || made.doc };
+  return { ...made, doc: doc || made.doc, shortened };
 }
 
 async function importEntries(entries) {
@@ -57,14 +67,15 @@ async function importEntries(entries) {
       let text = await entry.file.text();
       if (entry.resolveImages) text = await resolveImages(text, entry.resolveImages);
       const made = await createNote(text, fileTitle(entry.file.name));
-      imported.push({ title: made.doc?.title || fileTitle(entry.file.name), url: made.url });
+      imported.push({ title: made.doc?.title || fileTitle(entry.file.name), url: made.url, shortened: made.shortened });
     } catch (error) {
       skipped.push({ name: entry.name, reason: error?.message || 'Atlas could not read it' });
     }
   }
   renderResults(imported, skipped);
+  const short = imported.filter(entry => entry.shortened).length;
   status(imported.length
-    ? `Imported ${plural(imported.length, 'note')}${skipped.length ? `; skipped ${skipped.length}` : ''}.`
+    ? `Imported ${plural(imported.length, 'note')}${short ? `; ${short} too long to keep whole, marked below` : ''}${skipped.length ? `; skipped ${skipped.length}` : ''}.`
     : skipped.length ? 'Nothing came in.' : '', !imported.length && skipped.length);
   setBusy(false);
 }

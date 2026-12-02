@@ -5,6 +5,12 @@
 // send it. A failure answers { ok: false, error: { message, refusal } }.
 //   { type: 'atlas.pages.search', q } -> { ok, hits: [{ pageId, blockId, text }] }
 // The sidebar's search: Pages whose writing holds every word, with the line that does.
+// Port 'atlas.page.keeper': an open Page posts { pageId, edits } whenever something is typed but
+// not stored yet (BLD-100), and an empty list once it is. If the port closes (the Page's tab
+// closed, reloaded or moved on, the note panel closed) while edits are held, they are written
+// here. Edits are plain data, { op: 'runs', block, runs }, { op: 'text', block, text } or
+// { op: 'title', text }, applied with the model functions the Page uses, so a copy that the Page
+// stored first changes nothing.
 //   { type: 'atlas.page.delete', pageId } -> { ok, deleted }
 // The Ask panel's "Undo" on a page card sends it, from the other extension (Ask Atlas), so it
 // arrives on onMessageExternal and only that extension's id is accepted. pageId is the page id
@@ -20,6 +26,8 @@ export const ADD_TAB_TYPE = 'atlas.page.add-tab';
 export const RECALL_TYPE = 'atlas.pages.recall';
 export const SEARCH_TYPE = 'atlas.pages.search';
 export const DELETE_TYPE = 'atlas.page.delete';
+export const KEEPER_PORT = 'atlas.page.keeper';
+const SAVE_EDITS_LIMIT = 2000;
 export const ASK_EXTENSION_ID = 'dkfpkppljncidmdpdbombpbmipaigljb';
 // Page ids Ask built. Undo may only remove these, never a page the person made themselves.
 export const ASK_CREATED_KEY = 'atlas.ask.createdPages';
@@ -55,6 +63,29 @@ async function addTab(api, message) {
   if (!doc) throw refusal('That page no longer exists.');
   if (!added) throw refusal('That page has no table for links, or it already lists this tab.');
   return { ok: true, added };
+}
+
+function applyEdit(doc, edit) {
+  if (!edit || typeof edit !== 'object') return doc;
+  if (edit.op === 'runs' && typeof edit.block === 'string' && Array.isArray(edit.runs)) return Model.setRuns(doc, edit.block, edit.runs) || doc;
+  if (edit.op === 'text' && typeof edit.block === 'string' && typeof edit.text === 'string') return Model.setText(doc, edit.block, edit.text) || doc;
+  if (edit.op === 'title' && typeof edit.text === 'string') return Model.setTitle(doc, edit.text) || doc;
+  return doc;
+}
+
+export async function saveEdits(api, message) {
+  if (!Store.validId(message.pageId) || !Array.isArray(message.edits) || message.edits.length > SAVE_EDITS_LIMIT) {
+    throw refusal('Saving needs a page id and a list of edits.');
+  }
+  const storage = api.storage.local;
+  const before = await Store.read(storage, message.pageId);
+  const doc = await Store.mutate(storage, message.pageId, current => message.edits.reduce(applyEdit, current));
+  if (!doc) return { ok: true, saved: false };
+  // The Page syncs its row's title after each write; it is gone, so that is done here.
+  if (before && (before.title !== doc.title)) {
+    await Store.syncRailItem(storage, Store.pageUrl(api.runtime, doc.id), { title: doc.title, emoji: doc.emoji || undefined }).catch(() => {});
+  }
+  return { ok: true, saved: true };
 }
 
 function trustedAskSender(sender) {
@@ -170,6 +201,18 @@ export function initPagesBackground(api = globalThis.chrome) {
       return { ok: true, hits: await Reminders.searchPages(api.storage.local, query) };
     })().then(respond, error => respond({ ok: false, error: { message: error?.message || 'Your notes could not be searched.', refusal: error?.refusal === true } }));
     return true;
+  });
+  api.runtime.onConnect?.addListener(port => {
+    if (port.name !== KEEPER_PORT) return;
+    if (!trustedSender(api, port.sender)) { port.disconnect(); return; }
+    let held = null;
+    port.onMessage.addListener(message => {
+      held = message && Store.validId(message.pageId) && Array.isArray(message.edits) && message.edits.length ? message : null;
+    });
+    port.onDisconnect.addListener(() => {
+      if (held) void saveEdits(api, held).catch(() => {});
+      held = null;
+    });
   });
   api.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.type !== ADD_TAB_TYPE) return false;

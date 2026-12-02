@@ -26,7 +26,7 @@ export const BLOCK_GLYPH = Object.freeze({
 });
 export const COVERS = Object.freeze(['gray', 'blue', 'green', 'yellow', 'pink', 'purple']);
 export const MARKS = Object.freeze(['b', 'i', 'u', 's', 'code', 'hl']);
-export const LIMITS = Object.freeze({ title: 64, name: 60, cell: 500, note: 20000, rows: 500, columns: 30, blocks: 500, options: 20, views: 12, items: 200, image: 3_000_000, caption: 300 });
+export const LIMITS = Object.freeze({ title: 64, name: 60, cell: 500, note: 20000, rows: 500, columns: 30, blocks: 5000, options: 20, views: 12, items: 200, image: 3_000_000, caption: 300 });
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const CONTROL = /[\u0000-\u001f\u007f]/g;
@@ -370,6 +370,19 @@ export function insertBlock(doc, block, index) {
   const entry = normalizeBlock(clone(block), new Set(doc.blocks.map(other => other.id)));
   if (!entry) return doc;
   return edit(doc, next => { next.blocks.splice(clampIndex(index, next.blocks.length), 0, entry); });
+}
+// Several blocks at once (a big paste): one copy of the page instead of one per block. Blocks
+// past LIMITS.blocks, or with an id already used, are left out; the caller counts what went in.
+export function insertBlocks(doc, blocks, index) {
+  const used = new Set(doc.blocks.map(other => other.id));
+  const entries = [];
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (doc.blocks.length + entries.length >= LIMITS.blocks) break;
+    const entry = normalizeBlock(clone(block), used);
+    if (entry) entries.push(entry);
+  }
+  if (!entries.length) return doc;
+  return edit(doc, next => { next.blocks.splice(clampIndex(index, next.blocks.length), 0, ...entries); });
 }
 export const removeBlock = (doc, blockId) => edit(doc, next => {
   const at = next.blocks.findIndex(block => block.id === blockId);
