@@ -102,6 +102,38 @@ test('brackets and spaces in a link address are encoded so the link stays whole'
   assert.match(md, /\[wiki\]\(https:\/\/example\.com\/a_%28b%29%20c\)/);
 });
 
+// The notes folder writes a Page and reads it back again and again (BLD-98), so a round trip
+// must not change it: no escapes that grow in table cells, no line-break spaces that grow, no
+// typed text that turns into formatting or into a list.
+test('saving and reading back the same Page again and again changes nothing', () => {
+  const doc = page([
+    { id: 'a', kind: 'para', runs: [{ text: 'line one\nline two with snake_case and 2*3*4' }] },
+    { id: 'b', kind: 'table', title: 'Cells', columns: [{ id: 'c1', name: 'N_ame', type: 'text' }], rows: [{ id: 'r', cells: { c1: 'a*b\\c_d [x] | e' } }], views: [{ id: 'v', name: 'All' }], view: 'v' },
+    { id: 'c', kind: 'callout', emoji: '💡', runs: [{ text: 'quote one\nquote two' }] },
+    { id: 'd', kind: 'para', runs: [{ text: '1. not a list' }] },
+    { id: 'e', kind: 'para', runs: [{ text: '2) not a list either' }] },
+    { id: 'f', kind: 'para', runs: [{ text: '---' }] }
+  ]);
+  const first = Md.toMarkdown(doc);
+  let md = first;
+  for (let round = 0; round < 3; round += 1) md = Md.toMarkdown({ ...doc, blocks: Md.fromMarkdown(md).blocks });
+  assert.equal(md, first);
+  // A titled table reads back as its "## Cells" heading and the table.
+  const back = Md.fromMarkdown(first).blocks;
+  assert.equal(back[2].rows[0].cells.c1, 'a*b\\c_d [x] | e', 'a cell reads back as typed');
+  assert.equal(back[2].columns[0].name, 'N_ame');
+  assert.deepEqual(back.slice(4).map(block => [block.kind, block.runs[0].text]), [['para', '1. not a list'], ['para', '2) not a list either'], ['para', '---']]);
+  assert.equal(back[0].runs[0].text, 'line one\nline two with snake_case and 2*3*4');
+});
+
+test('underscores and asterisks inside words stay text; real emphasis still reads as marks', () => {
+  assert.deepEqual(Md.inlineMarkdown('snake_case_name, 2*3*4 and a * b * c'), [{ text: 'snake_case_name, 2*3*4 and a * b * c' }]);
+  assert.deepEqual(Md.inlineMarkdown('_one_ *two* **three** __four__ ***five***').filter(run => run.text.trim()), [
+    { text: 'one', i: true }, { text: 'two', i: true }, { text: 'three', b: true }, { text: 'four', b: true }, { text: 'five', b: true, i: true }
+  ]);
+  assert.deepEqual(Md.inlineMarkdown('*a **b** c*'), [{ text: 'a ', i: true }, { text: 'b', b: true, i: true }, { text: ' c', i: true }]);
+});
+
 const withoutIds = value => JSON.parse(JSON.stringify(value, (key, entry) => (
   key === 'id' || key === 'view' || key === 'views' ? undefined : entry
 )));

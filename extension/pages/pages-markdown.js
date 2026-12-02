@@ -10,7 +10,7 @@ const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', '
 
 // Characters that would turn typed text into formatting are escaped, so the file reads back as typed.
 const escapeInline = text => text.replace(/[\\`*_[\]~<]/g, '\\$&');
-const escapeLine = text => escapeInline(text).replace(/^(\s*)([#>+-]|\d+\.)(?=\s|$)/, '$1\\$2');
+const escapeLine = text => escapeStart(escapeInline(text));
 
 // A run's own text with its marks around it. Spaces at the edges stay outside the markers,
 // because "** bold**" is not bold in Markdown.
@@ -90,12 +90,23 @@ function blockLines(block, imageName, imageHref) {
   }
 }
 
-// A paragraph that starts like a list or a heading is kept a paragraph.
-const escapeStart = text => text.replace(/^(\s*)([#>+-]|\d+\.)(?=\s|$)/, '$1\\$2');
+// A paragraph that starts like a list, a heading or a divider is kept a paragraph. A number's
+// "." or ")" is what gets the backslash: "\1." would read back with the backslash still in it.
+function escapeStart(text) {
+  return text
+    .replace(/^(\s*)([#>+-]|\d+[.)])(?=\s|$)/, (whole, space, mark) => (/\d/.test(mark) ? `${space}${mark.slice(0, -1)}\\${mark.slice(-1)}` : `${space}\\${mark}`))
+    .replace(/^(\s*)(-{3,}\s*)$/, '$1\\$2');
+}
 
 function titled(title, body) {
   if (!body.length && !title) return [];
   return title ? [`## ${escapeInline(title)}`, '', ...body] : body;
+}
+
+// One block's own Markdown lines joined, as toMarkdown writes them. The notes folder compares
+// these block by block to tell an outside edit's changed blocks from untouched ones.
+export function blockMarkdown(block, { imageName = defaultImageName } = {}) {
+  return blockLines(block, imageName, null).join('\n');
 }
 
 // Neighbouring bullets, or neighbouring to-dos, stay one list instead of a gap between every line.
@@ -148,6 +159,29 @@ const MARK_DELIMITERS = [
   ['**', 'b'], ['__', 'b'], ['~~', 's'], ['*', 'i'], ['_', 'i']
 ];
 const ESCAPABLE = /[\\`*_[\]{}()#+\-.!~<>|]/;
+// A backslash before punctuation is the writer's escape, not part of the text.
+const unescapeText = text => String(text || '').replace(/\\([\\`*_[\]{}()#+\-.!~<>|])/g, '$1');
+const WORD = /[\p{L}\p{N}]/u;
+const SPACE = /\s/;
+
+// Where a bold or italic span opened at `at` ends, or -1. As in CommonMark the opener is not
+// followed by a space and the closer not preceded by one, and here neither may touch a letter or
+// digit outside the span, so snake_case names and 2*3*4 stay plain text.
+function emphasisClose(source, at, delimiter) {
+  const first = source[at + delimiter.length] || '';
+  if (!first || SPACE.test(first) || WORD.test(source[at - 1] || '')) return -1;
+  for (let close = source.indexOf(delimiter, at + delimiter.length); close > at + delimiter.length; close = source.indexOf(delimiter, close + 1)) {
+    const last = source[close - 1];
+    if (last === '\\' || SPACE.test(last)) continue;
+    // A single "*" right before or after another one belongs to a "**" span inside.
+    if (delimiter.length === 1 && (source[close + 1] === delimiter || last === delimiter)) continue;
+    // "***both***": the bold closer is the last two, so the italic one inside it closes first.
+    if (delimiter.length === 2) while (source[close + 2] === delimiter[0]) close += 1;
+    if (WORD.test(source[close + delimiter.length] || '')) continue;
+    return close;
+  }
+  return -1;
+}
 
 function pushRun(out, text, marks = {}) {
   if (!text) return;
@@ -210,7 +244,7 @@ export function inlineMarkdown(text, marks = {}, depth = 0) {
     let matched = false;
     for (const [delimiter, mark] of MARK_DELIMITERS) {
       if (!rest.startsWith(delimiter)) continue;
-      const close = source.indexOf(delimiter, at + delimiter.length);
+      const close = mark === 's' ? source.indexOf(delimiter, at + delimiter.length) : emphasisClose(source, at, delimiter);
       if (close <= at + delimiter.length) continue;
       flush();
       out.push(...inlineMarkdown(source.slice(at + delimiter.length, close), { ...marks, [mark]: true }, depth + 1));
@@ -264,12 +298,15 @@ function splitEmoji(text) {
   return match ? { emoji: match[1], text: text.slice(match[0].length) } : { emoji: '', text };
 }
 
+// The two spaces that mark a Markdown line break are the break, not text: kept, they would grow
+// by two more on every save and read of the same file.
 function rich(kind, text, extra = {}) {
-  return { id: Model.makeId('block'), kind, ...extra, runs: inlineMarkdown(text) };
+  return { id: Model.makeId('block'), kind, ...extra, runs: inlineMarkdown(String(text || '').replace(/[ \t]+\n/g, '\n')) };
 }
 
+// Cells are plain text: the writer's escapes come off here, or they would double on every save.
 function tableBlock(lines) {
-  const header = splitTableRow(lines[0]).slice(0, Model.LIMITS.columns);
+  const header = splitTableRow(lines[0]).slice(0, Model.LIMITS.columns).map(unescapeText);
   if (!header.length) return null;
   const columns = header.map((name, index) => ({ id: `c${index + 1}`, name: name || `Column ${index + 1}`, type: 'text' }));
   const rows = [];
@@ -278,7 +315,7 @@ function tableBlock(lines) {
     const values = splitTableRow(line);
     const cells = {};
     columns.forEach((column, index) => {
-      const value = values[index] || '';
+      const value = unescapeText(values[index] || '');
       if (value) cells[column.id] = value.slice(0, Model.LIMITS.cell);
     });
     rows.push({ id: Model.makeId('row'), cells });
