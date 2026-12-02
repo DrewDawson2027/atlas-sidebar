@@ -42,9 +42,23 @@ test('sidebar: New project, the folded "+" and a Page row open no tab', { skip }
   assert.equal(await tabCount(seed), before);
 
   await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 280 } }));
-  // A project just made in the sidebar is shown expanded, ready for its first Page.
-  await side.waitForSelector('[data-act="newpage"]');
-  await side.click('[data-act="newpage"]');
+  // Layout C (Drew, 2026-12-01): no "New Page" or "Add this tab" row repeats inside a project. Its menu
+  // makes a Page in it, and the Pages section makes one in no project.
+  await side.waitForSelector('.prow .more');
+  assert.deepEqual(await side.$$eval('section.proj .body', els => els.map(el => /New Page|Add this tab/.test(el.textContent))), [false]);
+  const labels = await side.$$eval('#list > section > .label', els => els.map(el => el.textContent.trim()));
+  assert.deepEqual(labels, ['Projects', 'Pages', 'Tabs'], 'one section each, in this order');
+  assert.deepEqual(await side.$$eval('#list > section > .label + .addrow', els => els.map(el => el.textContent.trim())), ['New project', 'New Page', 'New tab'], 'each starts with its own New row');
+  await side.$eval('[data-act="newloose"]', el => el.click());
+  await sleep(800);
+  const loose = (await read(seed, 'atlas.sidebar')).note;
+  assert.match(loose || '', /\S/, 'New Page opens a Page beside the site');
+  await side.waitForSelector(`section.notesec [data-page="${loose}"]`);
+  assert.equal(await tabCount(seed), before, 'and opens no tab');
+  await seed.evaluate(() => chrome.storage.local.set({ 'atlas.sidebar': { shown: true, folded: false, width: 280, note: null } }));
+  await side.$eval('.prow .more', el => el.click());
+  await side.waitForSelector('.menu [data-m="newpage"]');
+  await side.$eval('.menu [data-m="newpage"]', el => el.click());
   await sleep(800);
   const note = (await read(seed, 'atlas.sidebar')).note;
   assert.match(note || '', /\S/, 'the new Page opens in the note panel');

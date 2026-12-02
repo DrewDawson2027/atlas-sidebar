@@ -62,11 +62,13 @@ test('on a site: a new project starts with that tab, Add this tab moves it, sear
       await frame.type('input[data-edit="new"]', 'Food');
       await page.keyboard.press('Enter');
       const food = await until(async () => { const m = await read(seed, 'atlas.projects'); return m.order.find(id => m.projects[id].title === 'Food'); });
-      const addRow = await until(() => frame.$(`[data-act="addtab"][data-id="${food}"]`));
-      assert.ok(addRow, 'the empty project offers Add this tab');
-      assert.match(await frame.$eval(`[data-act="addtab"][data-id="${food}"]`, el => el.textContent), /Add this tab · 127\.0\.0\.1/);
+      // Layout C (Drew, 2026-12-01): that is in the project's menu, not a row inside it.
+      const more = `section.proj[data-proj="${food}"] .more`;
+      await until(() => frame.$(more));
       assert.equal(await frame.$(`[data-act="openproj"][data-id="${food}"]`), null, 'no "Open this project" that would only open a blank tab');
-      await frame.click(`[data-act="addtab"][data-id="${food}"]`);
+      await frame.$eval(more, el => el.click());
+      assert.equal(await frame.$eval('.menu [data-m="addtab"]', el => el.textContent.trim()), 'Add this tab');
+      await frame.$eval('.menu [data-m="addtab"]', el => el.click());
       const moved = await until(async () => {
         const live = await seed.evaluate(async () => (await chrome.storage.session.get('atlas.projects.live'))['atlas.projects.live'] || {});
         const tab = await seed.evaluate(async u => (await chrome.tabs.query({ url: `${u}*` }))[0], url);

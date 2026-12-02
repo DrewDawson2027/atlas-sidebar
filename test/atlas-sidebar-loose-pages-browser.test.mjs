@@ -77,10 +77,11 @@ test('Pages in no project are listed and searchable in the sidebar', { skip }, a
       const section = await until(() => side.$('section.notesec'));
       assert.ok(section, 'Pages in no project have a section in the list');
       const rows = () => side.$$eval('section.notesec .pgrow .ttl', nodes => nodes.map(node => node.textContent));
-      assert.deepEqual(await side.$eval('section.notesec .label', node => [node.firstChild.textContent.trim(), node.querySelector('.n').textContent]), ['Pages', '8']);
-      // Newest first; five shown and the rest one click away.
-      assert.deepEqual(await rows(), ['Club budget', 'Reading list', 'Office hours', 'Essay outline', 'Spanish vocab']);
-      assert.equal(await side.$eval('[data-act="morenotes"]', node => node.textContent.trim()), 'Show 3 more');
+      assert.equal(await side.$eval('section.notesec .label', node => node.textContent.trim()), 'Pages');
+      await until(async () => (await rows()).length === 3);
+      // Newest first; three shown and the rest one click away.
+      assert.deepEqual(await rows(), ['Club budget', 'Reading list', 'Office hours']);
+      assert.equal(await side.$eval('[data-act="morenotes"]', node => node.textContent.trim()), 'Show all 8');
       await clickUntil(side, '[data-act="morenotes"]', async () => (await rows()).length === 8);
       const all = await rows();
       assert.equal(all.length, 8);

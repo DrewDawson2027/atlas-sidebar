@@ -30,7 +30,8 @@ const MAX_TAB_ROWS = 40;
 const STRIP_TABS = 8; // site icons per project on the folded strip
 const ICON = {
   chev: '<path d="M7 10l5 5 5-5"/>',
-  chevr: '<path d="M10 7l5 5-5 5"/>',
+  chevu: '<path d="M7 14l5-5 5 5"/>',
+  pen: '<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M10 14l.6-2.8L18 3.8a1.6 1.6 0 0 1 2.2 2.2l-7.4 7.4z"/>',
   reopen: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
@@ -134,7 +135,7 @@ const hereId = () => {
   if (!Number.isInteger(gid) || gid < 0) return null;
   return Object.entries(state.open || {}).find(([, o]) => o.groupId === gid)?.[0] || null;
 };
-// The website this sidebar is drawn on, when it is in no project or another one: "Add this tab".
+// The website this sidebar is drawn on, for "Add this tab" in a project's menu.
 const hereSite = () => (/^https?:/i.test(state?.here?.url || '') ? state.here.url : '');
 function isExpanded(id) {
   if (id in expanded) return expanded[id];
@@ -150,7 +151,7 @@ function isExpanded(id) {
 // after (BLD-109) and the list is drawn again with the Pages section when it is ready.
 const PAGE_KEY = 'atlas.page.';
 const NOTES_KEY = ':pages'; // in `expanded`: the loose Pages list shows all, not the first few
-const NOTES_SHOWN = 5;
+const NOTES_SHOWN = 3;
 let allPages = null; // Map id -> { id, title, updatedAt }
 let indexing = null; // the read in progress, so two refreshes do not start two
 let heardWhileIndexing = []; // storage changes that arrived during that read
@@ -349,14 +350,6 @@ function renderList() {
   const all = projects();
   const here = hereId();
   if (!state) { list.innerHTML = ''; list.dataset.drawn = ''; return; }
-  if (!all.length && editing?.kind !== 'new') {
-    list.dataset.drawn = '';
-    list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
-      A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
-      Make one here, or <a href="../pages/import.html" data-act="importnotes">import notes</a>.</div>
-      <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${loosePagesSection()}${openTabs()}`;
-    return;
-  }
   const rows = all.map(p => {
     const open = openOf(p.id);
     const exp = isExpanded(p.id);
@@ -366,11 +359,11 @@ function renderList() {
       ? `<div class="inline" style="--pc:${color(p.color)}"><span class="dot"></span><input data-edit="rename" value="${esc(nameOf(p))}" aria-label="Project name" maxlength="80"></div>`
       : `<div class="prow" draggable="true" data-id="${p.id}" data-act="toggle" tabindex="0" role="button" aria-expanded="${exp}"
            aria-label="${esc(nameOf(p))}, ${plural(tabCount, 'tab')}${open ? '' : ', closed'}">
-           <span class="chev" data-act="chev">${svg(exp ? 'chev' : 'chevr')}</span>
            <span class="dot"></span>
            <span class="pname">${esc(nameOf(p))}</span>
+           <span class="chev" data-act="chev">${svg(exp ? 'chevu' : 'chev')}</span>
+           <span class="count">${tabCount || (p.pageIds.length ? plural(p.pageIds.length, 'Page') : '')}</span>
            <button class="iconbtn more" type="button" data-act="menu" aria-label="More for ${esc(nameOf(p))}" aria-haspopup="menu" aria-expanded="${menuFor === p.id}">${svg('more')}</button>
-           <span class="count">${tabCount ? plural(tabCount, 'tab') : p.pageIds.length ? plural(p.pageIds.length, 'Page') : ''}</span>
          </div>`;
     return `<section class="proj" style="--pc:${color(p.color)}" data-proj="${p.id}">${head}${exp && !renaming ? body(p, open, here) : ''}</section>`;
   });
@@ -380,7 +373,9 @@ function renderList() {
   // Tabs loading elsewhere refresh the sidebar many times a second. Redrawing the same list would
   // swallow a click landing mid-redraw and wipe a name being typed, so an unchanged list is left alone,
   // and a changed one keeps what was typed in its name box.
-  const html = rows.join('') + adder + loosePagesSection() + openTabs();
+  const none = all.length || editing?.kind === 'new' ? '' : `<div class="empty">A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
+      You can also <a href="../pages/import.html" data-act="importnotes">import notes</a>.</div>`;
+  const html = `${pinnedTiles()}<section class="sec projsec" aria-label="Projects"><div class="label">Projects</div>${adder}${none}${rows.join('')}</section>${loosePagesSection()}${openTabs()}`;
   if (list.dataset.drawn === 'list' && drawnList === html) return;
   const old = list.querySelector('input[data-edit]');
   const kept = old && document.activeElement === old ? { kind: old.dataset.edit, value: old.value, start: old.selectionStart, end: old.selectionEnd } : null;
@@ -391,12 +386,22 @@ function renderList() {
 }
 let drawnList = '';
 
-// Every tab open in this window that is in no project, below the projects, the way Arc and Edge
-// list the day's tabs under the pinned ones (BLD-85). A row switches to its tab, its x closes it,
-// and dragging it onto a project puts it there. New tab at the end opens Chrome's own new tab at the end
+// Layout C (Drew, 2026-12-01): tiles for pinned tabs, then Projects, Pages and Tabs, each section with its
+// own "New" row first. A project shows only what it holds; adding to it is a drag or its menu, so no
+// "New Page" or "Add this tab" row repeats inside every project.
+// Chrome's pinned tabs, as big tiles. A pinned tab cannot be in a tab group, so none is in a project.
+function pinnedTiles() {
+  const tabs = (state?.loose || []).filter(t => t.pinned);
+  if (!tabs.length) return '';
+  const here = state?.here?.tabId;
+  return `<div class="tiles" role="group" aria-label="Pinned tabs">${tabs.map(t => `<button class="tile${t.id === here ? ' active' : ''}" type="button" data-act="ltab" data-tab="${t.id}" title="${esc(tabTitle(t))}" aria-label="${esc(tabTitle(t))}">${iconImg(t)}</button>`).join('')}</div>`;
+}
+
+// Every other tab open in this window that is in no project (BLD-85). A row switches to its tab, its x
+// closes it, and dragging it onto a project puts it there. New tab opens Chrome's own new tab at the end
 // of the tab strip, the same as Chrome's + button (Drew, 2026-11-29), so the section always shows.
 function openTabs() {
-  const tabs = state?.loose || [];
+  const tabs = (state?.loose || []).filter(t => !t.pinned);
   const here = state?.here?.tabId;
   const rows = tabs.slice(0, MAX_TAB_ROWS).map(t => `<div class="trow loose${t.id === here ? ' active' : ''}" draggable="true" data-act="ltab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(tabTitle(t))}">
       ${iconImg(t)}
@@ -404,38 +409,38 @@ function openTabs() {
       <button class="x" type="button" data-act="lclose" data-tab="${t.id}" aria-label="Close ${esc(tabTitle(t))}">${svg('x')}</button>
     </div>`).join('');
   const more = tabs.length > MAX_TAB_ROWS ? `<div class="more-tabs">${plural(tabs.length - MAX_TAB_ROWS, 'more tab')}</div>` : '';
-  return `<section class="tabsec" aria-label="Open tabs">
-    <div class="label">Open tabs${tabs.length ? `<span class="n">${tabs.length}</span>` : ''}</div>
-    ${rows}${more}
+  return `<section class="sec tabsec" aria-label="Open tabs">
+    <div class="label">Tabs</div>
     <button class="addrow" type="button" data-act="newtab">${svg('plus')}New tab</button>
+    ${rows}${more}
   </section>`;
 }
 
-// Pages in no project, under the projects and above Open tabs, drawn like Open tabs: a thin
-// rule, a label with the count, and the same rows a project's Pages use. Long lists show the
-// newest few and a row that shows the rest.
+// Pages in no project: New Page, the newest few, and a row that shows the rest.
 function loosePagesSection() {
   const pages = loosePages();
-  if (!pages.length) return '';
   const all = expanded[NOTES_KEY] === true;
   const shown = all ? pages : pages.slice(0, NOTES_SHOWN);
   const rows = shown.map(pg => `<div class="pgrow loose" data-act="lpage" data-page="${esc(pg.id)}" tabindex="0" role="button" title="${esc(pg.title)}">
       ${svg('doc')}<span class="ttl">${esc(pg.title)}</span></div>`).join('');
   const toggle = pages.length > NOTES_SHOWN
-    ? `<button class="addrow" type="button" data-act="morenotes" aria-expanded="${all}">${svg(all ? 'chev' : 'chevr')}${all ? 'Show fewer' : `Show ${pages.length - NOTES_SHOWN} more`}</button>`
+    ? `<button class="addrow" type="button" data-act="morenotes" aria-expanded="${all}">${all ? 'Show fewer' : `Show all ${pages.length}`}</button>`
     : '';
-  return `<section class="tabsec notesec" aria-label="Pages in no project">
-    <div class="label">Pages<span class="n">${pages.length}</span></div>
+  return `<section class="sec notesec" aria-label="Pages in no project">
+    <div class="label">Pages</div>
+    <button class="addrow" type="button" data-act="newloose">${svg('pen')}New Page</button>
     ${rows}${toggle}
   </section>`;
 }
 
+// The website in front can join this project: it is in another one or in none, and is not already held.
+function canAddHere(p) {
+  const held = (openOf(p.id)?.tabs || p.tabs).some(t => t.url === hereSite());
+  return Boolean(hereSite()) && p.id !== hereId() && !held;
+}
+
 function body(p, open, here) {
   let tabs;
-  // Offered only when the project does not already hold this page.
-  const held = (open ? open.tabs : p.tabs).some(t => t.url === hereSite());
-  const site = p.id !== here && !held ? hereSite() : '';
-  const addHere = site ? `<button class="addrow addtab" type="button" data-act="addtab" data-id="${p.id}">${svg('plus')}<span class="ttl">Add this tab<span class="sub"> · ${esc(host(site))}</span></span></button>` : '';
   if (open) {
     const shown = open.tabs.slice(0, MAX_TAB_ROWS);
     tabs = shown.map(t => `<div class="trow${t.active && p.id === here ? ' active' : ''}" data-act="tab" data-tab="${t.id}" tabindex="0" role="button" title="${esc(t.title)}">
@@ -444,25 +449,20 @@ function body(p, open, here) {
         <button class="x" type="button" data-act="closetab" data-tab="${t.id}" aria-label="Close ${esc(t.title)}">${svg('x')}</button>
       </div>`).join('');
     if (open.tabs.length > shown.length) tabs += `<div class="more-tabs">${plural(open.tabs.length - shown.length, 'more tab')}</div>`;
-    tabs += addHere;
   } else {
     const shown = p.tabs.slice(0, MAX_TAB_ROWS);
     tabs = shown.length
       ? `<div class="note">Closed. These tabs are saved for later.</div>` + shown.map(t => `<div class="trow saved" data-act="openproj" data-id="${p.id}" tabindex="0" role="button" title="${esc(t.title)}">
           <img class="fav" src="${esc(favicon(t.url))}" alt=""><span class="ttl">${esc(t.title)}</span></div>`).join('')
-      : `<div class="note">${addHere ? 'No tabs yet. Add the one you are on:' : 'No tabs yet.'}</div>`;
+      : '<div class="note">No tabs yet. Drag one here.</div>';
     if (p.tabs.length > shown.length) tabs += `<div class="more-tabs">${plural(p.tabs.length - shown.length, 'more tab')}</div>`;
-    tabs += addHere;
-    // An empty project has nothing to open but a blank tab, so it only offers "Add this tab".
-    // Says what the click does: the saved tabs come back as a tab group.
+    // Says what the click does: the saved tabs come back as a tab group. An empty project has none to bring back.
     if (shown.length) tabs += `<button class="addrow" type="button" data-act="openproj" data-id="${p.id}">${svg('reopen')}Reopen ${p.tabs.length === 1 ? 'its tab' : `its ${p.tabs.length} tabs`}</button>`;
   }
   const pages = p.pageIds.map(id => state.pages?.[id]).filter(Boolean);
   const pageRows = pages.map(pg => `<div class="pgrow" data-act="page" data-id="${p.id}" data-page="${esc(pg.id)}" tabindex="0" role="button">
       ${svg('doc')}<span class="ttl">${esc(pg.title || 'Untitled')}</span></div>`).join('');
-  return `<div class="body">${tabs}
-    <div class="label">Pages</div>${pageRows}
-    <button class="addrow" type="button" data-act="newpage" data-id="${p.id}">${svg('plus')}New Page</button></div>`;
+  return `<div class="body">${tabs}${pageRows}</div>`;
 }
 
 function renderStrip() {
@@ -705,7 +705,9 @@ function openMenu(id, anchor) {
   const menu = document.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = `<button class="mi" role="menuitem" data-m="rename">Rename</button>
+  menu.innerHTML = `<button class="mi" role="menuitem" data-m="newpage">New Page in this project</button>
+    ${canAddHere(p) ? '<button class="mi" role="menuitem" data-m="addtab">Add this tab</button>' : ''}
+    <hr><button class="mi" role="menuitem" data-m="rename">Rename</button>
     <div class="mh">Color</div>
     <div class="swatches" role="group" aria-label="Color">${COLORS.map(c => `<button role="menuitemradio" aria-checked="${c === p.color}" data-m="color" data-color="${c}" style="--pc:${color(c)}" aria-label="${c}" title="${c}"></button>`).join('')}</div>
     <hr><div class="mh">When Chrome opens again</div>
@@ -745,6 +747,8 @@ function openMenu(id, anchor) {
     closeMenu();
     try {
       if (m === 'rename') { editing = { kind: 'rename', id }; render(); return; }
+      if (m === 'newpage') { expanded[id] = true; saveExpanded(); await send('atlas.projects.newPage', { id, inPlace: true }); }
+      if (m === 'addtab') { expanded[id] = true; saveExpanded(); await send('atlas.projects.addTab', { id }); }
       if (m === 'color') await send('atlas.projects.update', { id, color: b.dataset.color });
       if (m === 'restore') await send('atlas.projects.setRestore', { id, restore: b.dataset.v });
       if (m === 'close') await send('atlas.projects.close', { id });
@@ -785,10 +789,15 @@ async function act(el, event) {
     case 'lclose': event.stopPropagation(); await chrome.tabs.remove(Number(el.dataset.tab)); return;
     // Pages open in the note panel beside the site (content.js), not in a new tab.
     case 'page': await send('atlas.projects.openPage', { id, pageId: el.dataset.page, inPlace: true }); return;
-    case 'newpage': await send('atlas.projects.newPage', { id, inPlace: true }); return;
+    // A Page in no project, made the way Import makes one, opens in the note panel like any other.
+    case 'newloose': {
+      const { createPage } = await import('../pages/pages-store.js');
+      const { doc } = await createPage(chrome.runtime, chrome.storage.local, 'blank');
+      await send('atlas.sidebar.set', { note: doc.id });
+      return;
+    }
     case 'lpage': await send('atlas.sidebar.set', { note: el.dataset.page }); return;
     case 'morenotes': expanded[NOTES_KEY] = expanded[NOTES_KEY] !== true; saveExpanded(); render(); return;
-    case 'addtab': expanded[id] = true; saveExpanded(); await send('atlas.projects.addTab', { id }); soon(0); return;
     case 'new': editing = { kind: 'new' }; render(); return;
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
     case 'recall': await openRecall(el.dataset.page, el.dataset.block); return;
@@ -978,7 +987,7 @@ for (const ev of [chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.on
   chrome.tabs.onAttached, chrome.tabs.onDetached, chrome.tabGroups?.onUpdated, chrome.tabGroups?.onRemoved, chrome.tabGroups?.onCreated]) {
   ev?.addListener(() => soon());
 }
-chrome.tabs.onUpdated.addListener((tabId, change) => { if ('title' in change || 'url' in change || 'groupId' in change) soon(); });
+chrome.tabs.onUpdated.addListener((tabId, change) => { if ('title' in change || 'url' in change || 'groupId' in change || 'pinned' in change) soon(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && dirty) refresh(); });
 setInterval(() => { if (document.visibilityState === 'visible' && !q.value) renderFoot(); }, 30000);
 

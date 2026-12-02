@@ -53,19 +53,26 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .search .clear:hover { background: var(--hover); }
 
 /* List */
-.list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 2px 8px 12px; scrollbar-width: thin; }
+.list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; scrollbar-width: thin; font-size: 13.5px; }
+/* Pinned tabs, then one section each for Projects, Pages and Tabs with a full-width rule between (Drew, 2026-12-01) */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 8px; padding: 2px 0 8px; }
+.tile { height: 40px; display: grid; place-items: center; border-radius: 10px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--border2); }
+.tile:hover { background: var(--hover); }
+.tile.active { background: var(--surface); box-shadow: var(--lift); }
+.sec { margin: 0 -8px; padding: 8px; }
+.sec + .sec { border-top: 1px solid var(--border2); }
+.sec > .label { padding: 2px 8px 4px; font-size: 12.5px; color: var(--muted); }
 .proj { position: relative; margin-bottom: 2px; }
-.prow { height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 4px; cursor: pointer; border-radius: 8px; }
+.prow { height: 32px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; cursor: pointer; border-radius: 9px; }
 .prow:hover { background: var(--hover); }
-.chev { width: 18px; height: 18px; display: grid; place-items: center; color: var(--faint); border-radius: 4px; flex: none; }
+.chev { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); border-radius: 4px; flex: none; }
 .chev svg.i { width: 14px; height: 14px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--pc); }
-.pname { font: 600 13px/1.2 var(--sans); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.count { font-size: 11.5px; color: var(--faint); flex: none; padding-right: 6px; }
-.prow .more { opacity: 0; }
+.prow .dot { width: 9px; height: 9px; margin: 0 8px 0 3px; }
+.pname { font: 600 13.5px/1.3 var(--sans); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { font-size: 12.5px; color: var(--muted); flex: none; }
+.prow .more { opacity: 0; margin-left: auto; flex: none; }
 .prow:hover .more, .prow:focus-within .more, .prow .more[aria-expanded="true"] { opacity: 1; }
-.prow:hover .count, .prow:focus-within .count { display: none; }
-.prow .more[aria-expanded="true"] ~ .count { display: none; }
 .proj.dragging { display: none; }
 .slot { height: 32px; margin: 2px 6px; border: 1.5px dashed color-mix(in srgb, var(--pc, var(--link)) 55%, transparent); border-radius: 9px;
   background: color-mix(in srgb, var(--pc, var(--link)) 8%, transparent); pointer-events: none; }
@@ -75,34 +82,29 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
   color: var(--text); pointer-events: none; }
 .lifted .grip { width: 16px; height: 16px; color: var(--muted); fill: currentColor; stroke: none; flex: none; }
 
-.body { margin: 0 0 8px; padding-left: 14px; }
-.trow { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 6px 0 8px; border-radius: 8px; cursor: pointer; position: relative; }
+.body { margin: 0 0 4px; padding-left: 16px; }
+.trow { height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 6px 0 8px; border-radius: 9px; cursor: pointer; position: relative; }
 .trow:hover { background: var(--hover); }
 .trow.active { background: var(--surface); box-shadow: var(--lift); }
 .trow.saved { color: var(--muted); }
 /* Saved tabs of a closed project are not open: a grey icon tells them from live tabs at a glance. */
 .trow.saved .fav { filter: grayscale(1); opacity: .55; }
-.fav { width: 15px; height: 15px; flex: none; border-radius: 3px; }
-.ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.fav { width: 16px; height: 16px; flex: none; border-radius: 3px; }
+/* A long title fades out at the row's end instead of ending in dots. */
+.ttl { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 13.5px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); }
 .trow .x { width: 20px; height: 20px; display: none; place-items: center; border-radius: 4px; color: var(--muted); }
 .trow:hover .x { display: grid; }
 .trow .x:hover { background: var(--sunk); color: var(--text); }
 .trow .x svg.i { width: 13px; height: 13px; }
 .label { font-weight: 500; font-size: 11.5px; color: var(--faint); padding: 8px 8px 2px; }
-.pgrow { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 8px; cursor: pointer; color: var(--muted); }
+.pgrow { height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 9px; cursor: pointer; color: var(--muted); }
 .pgrow:hover { background: var(--hover); }
 .pgrow .ttl { color: var(--text); }
-.pgrow svg.i { width: 15px; height: 15px; }
-.addrow { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 8px; cursor: pointer; color: var(--muted); width: 100%; text-align: left; }
+.pgrow svg.i { width: 16px; height: 16px; }
+.addrow { height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 9px; cursor: pointer; color: var(--muted); width: 100%; text-align: left; }
 .addrow:hover { background: var(--hover); color: var(--text); }
-.addrow svg.i { width: 14px; height: 14px; }
-.newproj { margin: 4px 0 0; padding-left: 6px; }
-/* Open tabs: every tab in this window that is in no project, under a thin rule (BLD-85) */
-.tabsec { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--border); }
-.tabsec .label { display: flex; align-items: center; padding: 2px 6px 4px; }
-.tabsec .label .n { margin-left: auto; font-weight: 400; }
-.tabsec .addrow { padding-left: 6px; }
-.trow.loose, .pgrow.loose { padding-left: 6px; }
+.addrow svg.i { width: 16px; height: 16px; }
 .proj.drop > .prow { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--pc); }
 .more-tabs { font-size: 12px; color: var(--muted); padding: 4px 8px; }
 .note { font-size: 12px; color: var(--muted); padding: 2px 8px 6px; }
@@ -112,8 +114,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .inline input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: 600 13px var(--sans); }
 
 /* Empty state */
-.empty { padding: 14px 8px 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.empty h2 { font: 600 15px/1.3 var(--sans); color: var(--text); margin: 0 0 6px; }
+.empty { padding: 2px 8px 6px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .empty a { color: var(--link); text-decoration: none; }
 .empty a:hover { text-decoration: underline; }
 

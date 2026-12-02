@@ -94,8 +94,24 @@ test('the sidebar lists the open tabs that are in no project, and they switch, c
       assert.ok(await until(async () => (await openTabs(mailFrame)).includes('New Tab')), 'and it is listed as New Tab');
       await mailFrame.evaluate(id => chrome.tabs.remove(id), opened.id);
 
-      // A tab that joins a project leaves the open tabs.
-      await mailFrame.$$eval('[data-act="addtab"]', els => els[0]?.click());
+      // A tab pinned in Chrome is a tile at the top instead of a row, and a click goes to it.
+      const mailId = await mailFrame.evaluate(async () => { const t = await chrome.tabs.getCurrent(); await chrome.tabs.update(t.id, { pinned: true }); return t.id; });
+      const tile = `.tile[data-tab="${mailId}"]`;
+      assert.ok(await until(() => mailFrame.$(tile)), 'the pinned tab is a tile');
+      assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('gmail - Site')), 'and not a row as well');
+      assert.equal(await mailFrame.$eval(tile, el => el.getAttribute('aria-label')), 'gmail - Site');
+      // From another tab, its tile switches back to it.
+      const other = await mailFrame.evaluate(async id => { const t = (await chrome.tabs.query({ currentWindow: true })).find(x => x.id !== id); await chrome.tabs.update(t.id, { active: true }); return t.id; }, mailId);
+      assert.ok(await until(() => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).active, other)));
+      await mailFrame.$eval(tile, el => el.click());
+      assert.ok(await until(() => mailFrame.evaluate(async id => (await chrome.tabs.get(id)).active, mailId)), 'its tile switches to it');
+      await sleep(1500); // the switch's own refresh is over, so only the unpin can bring the row back
+      await mailFrame.evaluate(id => chrome.tabs.update(id, { pinned: false }), mailId);
+      assert.ok(await until(async () => (await openTabs(mailFrame)).includes('gmail - Site')), 'unpinned, it is a row again');
+      // A tab that joins a project, from that project's menu, leaves the open tabs.
+      await mailFrame.$eval('.prow .more', el => el.click());
+      await mailFrame.waitForSelector('.menu [data-m="addtab"]');
+      await mailFrame.$eval('.menu [data-m="addtab"]', el => el.click());
       assert.ok(await until(async () => !(await openTabs(mailFrame)).includes('gmail - Site')), 'Gmail joined the project and left the list');
     });
   } finally {

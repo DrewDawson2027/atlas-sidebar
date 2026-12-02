@@ -32,9 +32,9 @@ test(`the sidebar draws its list before it has read ${COUNT} Pages, then adds th
         const t = performance.now();
         if (window.__paint.first === null && list.querySelector('.newproj')) {
           window.__paint.first = t;
-          window.__paint.firstHadPages = Boolean(list.querySelector('.notesec'));
+          window.__paint.firstHadPages = Boolean(list.querySelector('.notesec .pgrow'));
         }
-        const count = list.querySelector('.notesec .n')?.textContent;
+        const count = list.querySelector('[data-act="morenotes"]')?.textContent.match(/\d+/)?.[0];
         if (window.__paint.pages === null && count === '200') window.__paint.pages = t;
       }).observe(list, { childList: true, subtree: true });
     };
