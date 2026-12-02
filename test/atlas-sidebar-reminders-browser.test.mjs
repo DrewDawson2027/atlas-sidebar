@@ -101,8 +101,7 @@ test('several tabs due at once only list; a past time is refused; a site reminde
       assert.equal((await urls(seed)).length, before, 'none opened by itself');
       // Done on one of many: the keyboard never lands on another reminder's Done.
       const nth = (await frame.$$eval('.rem.due [data-act="remdone"]', bs => bs.map(b => b.dataset.rem)))[4];
-      await frame.focus(`.rem[data-rem="${nth}"]`);
-      await frame.focus(`[data-act="remdone"][data-rem="${nth}"]`);
+      await frame.$eval(`.rem[data-rem="${nth}"]`, el => { el.focus(); el.querySelector('[data-act="remdone"]').focus(); });
       await page.keyboard.press('Enter');
       assert.ok(await until(async () => (await frame.$$('.rem.due')).length === 9));
       assert.notEqual(await frame.evaluate(() => document.activeElement.dataset.act), 'remdone');
@@ -166,7 +165,9 @@ test('closing a project keeps what is next, shows it, and Done clears it; keyboa
 
       // Tab goes from a row to its clock, and Enter opens the menu.
       const id = await tabId(side, `${base}/home`);
-      await side.focus(`.trow.loose[data-tab="${id}"]`);
+      assert.ok(await until(async () => !(await side.$('.nextrow'))), 'the line is gone from the list');
+      // Found and focused in one step: a redraw between the two would leave the focus on a row that is gone.
+      await side.$eval(`.trow.loose[data-tab="${id}"]`, el => el.focus());
       await home.keyboard.press('Tab');
       assert.equal(await side.evaluate(() => document.activeElement.dataset.act), 'remind');
       // A redraw (here, another tab opening) leaves the keyboard where it was.
