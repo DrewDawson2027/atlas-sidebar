@@ -275,3 +275,101 @@ test('a file deleted from the folder never deletes its Page', async () => {
   assert.equal(result.added + result.updated + result.conflicts, 0);
   assert.ok(await scanPage(storage, 'aaa111'), 'the Page is still in Atlas');
 });
+
+// 2026-12-01 audit (BLD-95..98): files Atlas did not create are never renamed, moved or rewritten
+// behind the user's back, and a scan cut short never imports the same file twice.
+const allPages = async storage => Object.entries(await storage.get(null)).filter(([key]) => key.startsWith('atlas.page.')).map(([, doc]) => doc);
+
+test('a scan cut short after the Page is stored never imports the file a second time', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  putFile(dir, 'Claude note.md', '# Claude note\n\nfrom Claude\n', 1000);
+  const set = storage.set.bind(storage);
+  let cut = true;
+  // The frame goes away while the Pages row is being added, right after the Page was stored.
+  storage.set = async change => {
+    if (cut && Object.keys(change).some(key => key.startsWith('atlas.rail'))) { cut = false; throw new Error('frame closed'); }
+    return set(change);
+  };
+  await assert.rejects(Folder.scanFolder(dir, storage, { runtime: scanRuntime }));
+  assert.equal((await allPages(storage)).length, 1, 'the Page and its file record were stored together');
+  const again = await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+  assert.equal(again.added, 0, 'the next scan does not import it again');
+  assert.equal((await allPages(storage)).length, 1);
+  const rail = (await storage.get('atlas.rail'))['atlas.rail'];
+  assert.match(JSON.stringify(rail), /Claude note/, 'the next scan finishes adding its Pages row');
+});
+
+test('a user file keeps its name when its Page is renamed, and Atlas never moves it to trash', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  putFile(dir, 'my notes.md', '# my notes\n\nmine\n', 1000);
+  await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+  const [doc] = await allPages(storage);
+  const Store = await import('../extension/pages/pages-store.js');
+  const Model = await import('../extension/pages/pages-model.js');
+  const renamed = await Store.mutate(storage, doc.id, current => Model.setTitle(current, 'Renamed in Atlas'));
+  assert.equal(await Folder.writePage(dir, storage, renamed), 'my notes.md', 'the edit goes into the same file');
+  assert.deepEqual([...dir.entries.keys()], ['my notes.md']);
+  assert.match(await readText(dir, 'my notes.md'), /^# 📄 Renamed in Atlas|^# Renamed in Atlas/);
+
+  // The Page is deleted in Atlas: its file is the user's, so it stays put, and later scans do not
+  // bring the deleted Page back while the file is unchanged.
+  await storage.remove(`atlas.page.${doc.id}`);
+  const now = Date.now();
+  await Folder.tidyDeleted(dir, storage, { now });
+  assert.equal((await Folder.tidyDeleted(dir, storage, { now: now + MIN })).moved, 0);
+  assert.deepEqual([...dir.entries.keys()], ['my notes.md'], 'nothing moved into Atlas trash');
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).added, 0);
+  assert.equal((await allPages(storage)).length, 0);
+  // Edited again outside, it is a new note and comes in.
+  putFile(dir, 'my notes.md', '# my notes\n\nwritten again\n', 5000);
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).added, 1);
+});
+
+test('writing a Page never overwrites its file once the file changed outside Atlas', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const Store = await import('../extension/pages/pages-store.js');
+  const doc = { ...page('aaa111', 'Notes', [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas words' }] }]), updatedAt: 900 };
+  await storage.set({ 'atlas.page.aaa111': doc });
+  await Folder.writePage(dir, storage, doc);
+  putFile(dir, 'Notes.md', '# Notes\n\nedited in VS Code\n', 5000);
+  const edited = await Store.mutate(storage, 'aaa111', current => ({ ...current, blocks: [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas edit' }] }] }));
+  assert.equal(await Folder.writePage(dir, storage, edited, { runtime: scanRuntime }), 'Notes (aaa111).md');
+  assert.equal(await readText(dir, 'Notes.md'), '# Notes\n\nedited in VS Code\n', 'the outside edit is still on disk');
+  assert.match(await readText(dir, 'Notes (aaa111).md'), /Atlas edit/);
+  const copy = (await allPages(storage)).find(entry => entry.title === 'Notes (from folder)');
+  assert.equal(copy.blocks[0].runs[0].text, 'edited in VS Code');
+  assert.equal((await scanPage(storage, 'aaa111')).blocks[0].runs[0].text, 'Atlas edit');
+  const later = await Folder.scanFolder(dir, storage, { runtime: scanRuntime });
+  assert.equal(later.added + later.updated + later.conflicts, 0);
+});
+
+// A folder set up before file records had hashes (0.4.1 kept only { pageId: name }).
+test('files mapped before records had hashes: in step stays quiet, the newer side wins otherwise', async () => {
+  const Store = await import('../extension/pages/pages-store.js');
+  const setup = async (fileText, lastModified, updatedAt) => {
+    const storage = createFakeChrome().storage.local;
+    const dir = memoryDir();
+    await storage.set({ 'atlas.page.aaa111': { ...page('aaa111', 'Notes', [{ id: 'a', kind: 'para', runs: [{ text: 'Atlas words' }] }]), updatedAt }, [Folder.FILES_KEY]: { aaa111: 'Notes.md' } });
+    putFile(dir, 'Notes.md', fileText, lastModified);
+    return { storage, dir };
+  };
+  const inStep = '# 📄 Notes\n\nAtlas words\n';
+
+  let { storage, dir } = await setup(inStep, 1000, 5000);
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).unchanged, 1);
+  assert.equal(await Folder.writePage(dir, storage, await scanPage(storage, 'aaa111')), 'Notes.md');
+  assert.equal(dir.entries.get('Notes.md').writes, 0, 'a Page in step with its file is not rewritten');
+
+  ({ storage, dir } = await setup('# Notes\n\nnewer outside\n', 9000, 5000));
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).updated, 1, 'a newer file is merged in');
+  assert.equal((await scanPage(storage, 'aaa111')).blocks[0].id, 'a');
+  assert.equal((await scanPage(storage, 'aaa111')).blocks[0].runs[0].text, 'newer outside');
+
+  ({ storage, dir } = await setup('# Notes\n\nolder file\n', 1000, 5000));
+  assert.equal((await Folder.scanFolder(dir, storage, { runtime: scanRuntime })).unchanged, 1);
+  await Folder.writePage(dir, storage, await Store.read(storage, 'aaa111'));
+  assert.equal(await readText(dir, 'Notes.md'), inStep, 'a newer Page is written over its own older file');
+});

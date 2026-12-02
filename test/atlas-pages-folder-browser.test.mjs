@@ -217,8 +217,11 @@ test('scan writeback cannot loop: new, outside edit, and both-changed conflict s
   const page = await browser.newPage();
   await page.goto(`${base}?id=${id}`);
   await page.waitForSelector('[data-rich]');
-  const writtenSeen = await seenChange(id, importedSeen);
-  assert.notDeepEqual(writtenSeen, importedSeen, 'the open page wrote the imported file back');
+  // BLD-95: this used to assert that the open page wrote the imported file back. Opening a Page
+  // is not an edit, so the user's own file must stay exactly as they wrote it.
+  const writtenSeen = await seenChange(id, importedSeen, 2500);
+  assert.deepEqual(writtenSeen, importedSeen, 'opening the imported page writes nothing back');
+  assert.equal(await readFile(seed, 'Loop note.md'), '# Loop note\n\nfirst imported words\n');
   assert.ok(quiet(await scan()), 'first scan after writeback is quiet');
   assert.ok(quiet(await scan()), 'second scan after writeback is quiet');
   now = await state();
