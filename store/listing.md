@@ -34,8 +34,6 @@ Your open tabs are listed under your projects, and New tab opens Chrome's own ne
 
 The sidebar folds to a thin strip and moves the site over instead of covering it. Hide turns it off everywhere, and a small Show Atlas button in the corner brings it back.
 
-Coming from Arc? Import your spaces and pinned tabs as projects.
-
 Everything stays on your computer. Atlas has no account, no server and no tracking, and it is open source under the MIT license: https://github.com/DrewDawson2027/atlas-sidebar
 
 Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.

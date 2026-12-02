@@ -345,14 +345,8 @@ test('startup, none: only always-projects; a group Chrome restored itself is not
   assert.equal([...chrome.model.tabs.values()].length, 1);
 });
 
-test('Arc import creates projects without opening them, and welcome settings validate', async () => {
+test('welcome settings validate', async () => {
   const { chrome } = setup();
-  const out = await send(chrome, { type: 'atlas.projects.importArc', spaces: [{ title: 'Personal', color: 'purple', tabs: [{ url: 'https://news.com', title: 'News', pinned: true }, { url: 'javascript:x' }] }, null, { title: '', tabs: [] }] });
-  assert.equal(out.ids.length, 2);
-  const model = await saved(chrome);
-  assert.deepEqual(model.projects[out.ids[0]].tabs, [{ url: 'https://news.com', title: 'News', pinned: true }]);
-  assert.equal(model.projects[out.ids[1]].title, 'Arc space');
-  assert.equal([...chrome.model.groups.values()].length, 0);
   assert.equal((await send(chrome, { type: 'atlas.welcome.set', mode: 'often' })).ok, false);
   await send(chrome, { type: 'atlas.welcome.set', mode: 'all', summaryAfterAll: true });
   assert.deepEqual((await send(chrome, { type: 'atlas.welcome.get' })).welcome, { mode: 'all', summaryAfterAll: true });

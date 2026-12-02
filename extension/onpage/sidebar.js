@@ -292,7 +292,7 @@ function renderList() {
     list.dataset.drawn = '';
     list.innerHTML = `<div class="empty"><h2>No projects yet</h2>
       A project is a named group of tabs that Atlas keeps on this computer, even after Chrome closes.
-      Make one here, or <a href="#" data-act="import">bring your Arc spaces over</a>.</div>
+      Make one here.</div>
       <button class="addrow newproj" type="button" data-act="new">${svg('plus')}New project</button>${openTabs()}`;
     return;
   }
@@ -698,7 +698,6 @@ async function act(el, event) {
     case 'newpage': await send('atlas.projects.newPage', { id, inPlace: true }); return;
     case 'addtab': expanded[id] = true; saveExpanded(); await send('atlas.projects.addTab', { id }); soon(0); return;
     case 'new': editing = { kind: 'new' }; render(); return;
-    case 'import': event.preventDefault(); await chrome.tabs.create({ url: chrome.runtime.getURL('sessions/import.html') }); return;
     case 'result': await openResult(results[Number(el.dataset.n)]); return;
     case 'recall': await openRecall(el.dataset.page, el.dataset.block); return;
     // Opening by hand keeps the list wide for this note too, so a window that would tuck it again

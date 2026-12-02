@@ -48,7 +48,7 @@ test('the gear at the bottom of the strip opens Settings, and Settings changes A
       const settings = await target.page();
       await settings.waitForSelector('#shown');
       assert.equal(await settings.$eval('h1', h => h.textContent), 'Settings');
-      assert.deepEqual(await settings.$$eval('.snav a', as => as.map(a => a.textContent)), ['General', 'Welcome back', 'Import from Arc']);
+      assert.deepEqual(await settings.$$eval('.snav a', as => as.map(a => a.textContent)), ['General', 'Welcome back']);
 
       // Sidebar width: the slider saves and the open list on the site takes it.
       await settings.$eval('#width', i => { i.value = '320'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });

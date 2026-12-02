@@ -36,7 +36,7 @@ const PAGE_MESSAGES = new Set([
   'atlas.projects.state', 'atlas.projects.open', 'atlas.projects.create', 'atlas.projects.update',
   'atlas.projects.move', 'atlas.projects.setRestore', 'atlas.projects.remove', 'atlas.projects.close',
   'atlas.projects.activateTab', 'atlas.projects.closeTab', 'atlas.projects.addTab', 'atlas.projects.newPage',
-  'atlas.projects.openPage', 'atlas.projects.quickNote', 'atlas.projects.restoreMany', 'atlas.projects.importArc',
+  'atlas.projects.openPage', 'atlas.projects.quickNote', 'atlas.projects.restoreMany',
   'atlas.welcome.get', 'atlas.welcome.set', 'atlas.welcome.pending', 'atlas.welcome.dismiss',
   'atlas.sidebar.set',
 ]);
@@ -521,23 +521,6 @@ export function createProjectsService({
       }
       await session.set({ [PENDING_KEY]: { offer: [], restored: opened, at: now() } });
       return { ok: true, opened, missed };
-    },
-    'atlas.projects.importArc': async msg => {
-      const spaces = Array.isArray(msg.spaces) ? msg.spaces : refuse('Nothing to import.');
-      const made = await transact(model => {
-        let next = model;
-        const ids = [];
-        for (const space of spaces.slice(0, M.MAX_PROJECTS)) {
-          if (!space || typeof space !== 'object') continue;
-          const tabs = (Array.isArray(space.tabs) ? space.tabs : []).map(t => ({ url: t?.url, title: t?.title, pinned: t?.pinned === true }));
-          if (next.order.length >= M.MAX_PROJECTS) break;
-          const out = M.create(next, { title: M.cleanTitle(space.title) || 'Arc space', color: M.COLORS.includes(space.color) ? space.color : 'blue', tabs }, { id: makeId(), now: now(), newTabPage: newTabPage() });
-          next = out.model;
-          ids.push(out.project.id);
-        }
-        return { model: next, result: ids };
-      });
-      return { ok: true, ids: made };
     },
     'atlas.welcome.get': async () => ({ ok: true, welcome: await welcome() }),
     'atlas.welcome.set': async msg => {
