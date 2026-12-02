@@ -4,10 +4,10 @@ Everything the Web Store developer dashboard asks for, ready to paste. Publisher
 
 ## Package
 
-`store/atlas-0.4.0.zip` is the `extension` folder zipped, with `manifest.json` at the top. Rebuild it after any change:
+`store/atlas-0.4.2.zip` is the `extension` folder zipped, with `manifest.json` at the top. Rebuild it after any change:
 
 ```sh
-cd extension && zip -r -X ../store/atlas-0.4.0.zip . -x '.DS_Store'
+cd extension && zip -r -X ../store/atlas-0.4.2.zip . -x '*.DS_Store'
 ```
 
 ## Store listing
@@ -63,13 +63,17 @@ Atlas is not affiliated with Google or with OpenAI's ChatGPT Atlas.
 | alarms | Fires the reminders a person sets on a line in a Page. |
 | notifications | Shows a reminder when its time comes. |
 | favicon | Shows each tab's site icon in the sidebar from Chrome's own icon store. |
+| scripting | Adds the sidebar to tabs that were already open when Atlas was installed or updated, so they work without a reload. |
+| Host access (http and https sites) | The sidebar is drawn beside every website, including tabs already open at install, which needs access to those sites. |
 | Content script on all sites | The sidebar is drawn beside every website, and recall reads the site's address to show notes about it. Atlas never reads the page's content; it only moves the page over to make room for the sidebar. |
 
 **Remote code:** No. All code is in the package.
 
 **Submitted:** 2026-11-29, item ID kiejbgnhaelhnjpgpkefalakbgnjafne, publisher display name Atlas, non-trader, free, public, all regions, publish automatically after review. Google flagged broad host permissions for an in-depth review, which the sidebar on every site needs.
 
-**Version 0.4.1** (submitted 2026-11-30, replacing 0.4.0 in review; pending review, publish automatically): Atlas no longer replaces the new tab page, so Chrome shows no "Atlas / Customize Chrome" bar and no "Change back to Google?" box. The search and topSites permissions and the new tab override are gone, and the third screenshot is now search. Package: `store/atlas-0.4.1.zip`.
+**Version 0.4.1** (submitted 2026-11-30, replacing 0.4.0 in review; published, read in the dashboard 2026-12-01): Atlas no longer replaces the new tab page, so Chrome shows no "Atlas / Customize Chrome" bar and no "Change back to Google?" box. The search and topSites permissions and the new tab override are gone, and the third screenshot is now search. Package: `store/atlas-0.4.1.zip`.
+
+**Version 0.4.2** (built 2026-12-01, not submitted yet): new icon, a blue globe with no tile in Loom's blue #1868DB, picked by Drew from 20 options (design/icon-round6-twenty-2026-12-01, option 8). The promo tile shows the new icon. Also carries the two fixes made after 0.4.1 (tabs already open at install or update get the sidebar, and Import from Arc is retired) and the 2026-12-01 audit fixes: the notes folder never overwrites, renames or deletes a person's own files and keeps outside edits; typing is kept when a Page closes right away; long pastes and imports are no longer cut short silently; Pages in no project show in the sidebar and search; the toolbar button works on PDFs and error pages; pinned bars and most full-window sites fit beside the sidebar, and centred dialogs centre beside it; the sidebar draws before it reads every Page; front matter and line ends in the notes folder are kept. Some wide sites still scroll sideways (BLD-107).
 
 **Data usage:** Tick Web history only. Atlas keeps tab addresses and titles in projects and reads site addresses for recall, all on the computer; Google's user data FAQ says data handled only on the device must still be declared. Certify all three statements (no selling, no unrelated use, no creditworthiness or lending use).
 

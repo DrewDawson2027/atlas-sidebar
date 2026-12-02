@@ -8,9 +8,9 @@ Atlas is a Chrome extension that puts your projects, open tabs and notes in a si
 - **Search inside Pages.** Search finds the words you wrote, not just Page titles, and opens the Page at that line.
 - **Open tabs.** Tabs in no project are listed under the projects, and New tab opens Chrome's own new tab at the end of the window.
 - **Stays out of the way.** The sidebar folds to a 52px strip and pushes the site over instead of covering it. Hide turns it off on every site, and a small Show Atlas button in the bottom-left corner brings it back.
-- **Import from Arc.** Bring your Arc spaces and pinned tabs over as projects.
+- **Import notes.** Bring Markdown and text notes in as Pages.
 
-Everything is stored in Chrome on your own computer. Atlas has no account, no server and no tracking, and the extension's own pages are not allowed to connect to the internet. See [PRIVACY.md](PRIVACY.md).
+Everything is stored in Chrome on your own computer. Atlas has no account, no server and no tracking, and the extension's own pages cannot send anything over the network. The only thing the sidebar loads from the internet is each tab's own icon. See [PRIVACY.md](PRIVACY.md).
 
 ## Install from source
 
@@ -38,7 +38,6 @@ The browser tests load the extension into Chrome for Testing with a throwaway pr
 | `extension/onpage` | The sidebar and the note panel that sit on every website |
 | `extension/pages` | The Page editor, storage, reminders, search and saving to a folder |
 | `extension/projects` | Projects, Welcome back after a restart, and the settings page |
-| `extension/sessions` | Import from Arc |
 | `extension/native-rail` | The index of Pages (the name is left over from an older version) |
 | `test` | Unit tests and browser tests |
 | `store` | Chrome Web Store listing text, screenshots and promo tile |
