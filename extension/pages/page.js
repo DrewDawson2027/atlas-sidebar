@@ -24,7 +24,8 @@ const ICONS = ['📚', '📄', '📝', '🗂️', '🔬', '🧪', '💡', '📌'
 const state = {
   mode: 'loading', id: null, url: null, doc: null, stored: null, pending: 0, queue: Promise.resolve(),
   editing: false, adoptTimer: 0, tabs: [], syncedTitle: null, syncedEmoji: null, deletedDoc: null, theme: null,
-  failed: false, railTitle: null, railRename: null, reviving: false, reminders: {}, pressing: false
+  failed: false, railTitle: null, railRename: null, reviving: false, reminders: {}, pressing: false,
+  unsaved: new Map()
 };
 
 const sig = doc => JSON.stringify({ ...doc, rev: 0 });
@@ -69,7 +70,7 @@ const ctx = {
 
 // ---- Saving ---------------------------------------------------------------------------
 
-function commit(op, { render = true, focus = null, record = true } = {}) {
+function commit(op, { render = true, focus = null, record = true, wire = null } = {}) {
   if (state.mode !== 'ready') return false;
   const before = state.doc;
   const next = op(before);
@@ -79,7 +80,7 @@ function commit(op, { render = true, focus = null, record = true } = {}) {
   rememberLine(focus, next);
   // Queue the write before drawing: drawing can blur the line being edited, and a blur with
   // nothing pending would adopt the stored copy, which does not have this change yet.
-  enqueue(op);
+  enqueue(op, wire);
   if (render) renderPage({ focus });
   return true;
 }
@@ -163,15 +164,23 @@ function rememberLine(focus, doc) {
   lastTimer = setTimeout(() => { void Store.writeLastBlock(storage, pageId, id).catch(() => {}); }, 500);
 }
 
-function enqueue(op) {
+function enqueue(op, wire = null) {
   state.pending += 1;
   document.body.dataset.saving = 'true';
+  // A change that can be written as plain data stays listed until it is stored, and the service
+  // worker holds a copy, so a Page that goes away first still keeps it (holdEdits below).
+  const key = wire ? `${wire.op}:${wire.block ?? ''}` : null;
+  const entry = wire ? { wire } : null;
+  const settle = () => { if (key && state.unsaved.get(key) === entry) { state.unsaved.delete(key); holdEdits(); } };
+  if (key) { state.unsaved.set(key, entry); holdEdits(); }
   state.queue = state.queue.then(async () => {
     try {
       const stored = await Store.mutate(storage, state.id, op);
+      settle();
       if (stored) state.stored = stored;
       else { state.stored = null; goneElsewhere(); }
     } catch (error) {
+      settle();
       toast(`Atlas couldn't save that change. ${error?.message || ''}`.trim());
       state.failed = true;
       state.stored = await Store.read(storage, state.id).catch(() => null);
@@ -219,6 +228,53 @@ function adoptIfIdle() {
   state.doc = state.stored;
   renderPage();
 }
+
+// ---- Leaving the Page (BLD-100) ---------------------------------------------------------
+// A line is saved a moment after the last key, and a title or note box when it loses focus. A
+// Page that goes away (tab closed, reloaded or moved on, the note panel closed, the site's tab
+// closed under the panel) has no time for its own write: its lock, read and write are cut off
+// half way, and a note panel's frame gets no pagehide at all when its tab closes. So while
+// anything is typed but not stored, the service worker holds it as plain data over an open port,
+// and writes it if the port closes before the Page stored it. Writing the same text twice changes
+// nothing, so a copy the Page did store first is harmless.
+const keeper = { port: null, held: false };
+function editsNow() {
+  const edits = new Map();
+  const add = edit => edits.set(`${edit.op}:${edit.block ?? ''}`, edit);
+  for (const entry of state.unsaved.values()) add(entry.wire);
+  for (const edit of Rich.pendingEdits()) add(edit);
+  const active = document.activeElement;
+  if (active?.dataset?.fk === 'title' && active.dataset.nameField === 'true') {
+    const text = active.textContent.replace(/\s+/g, ' ').trim();
+    if (text && text !== state.doc?.title) add({ op: 'title', text });
+  } else if (active?.tagName === 'TEXTAREA' && active.dataset.fk?.startsWith('note:')) {
+    const block = state.doc?.blocks.find(item => item.id === active.dataset.fk.slice(5));
+    if (block && block.text !== active.value) add({ op: 'text', block: block.id, text: active.value });
+  }
+  return [...edits.values()];
+}
+function holdEdits() {
+  if (state.mode !== 'ready' || !state.id) return;
+  const edits = editsNow();
+  // Nothing typed and nothing held: no port, no message.
+  if (!edits.length && !keeper.held) return;
+  try {
+    if (!keeper.port) {
+      keeper.port = chrome.runtime.connect({ name: 'atlas.page.keeper' });
+      keeper.port.onDisconnect.addListener(() => { keeper.port = null; keeper.held = false; });
+    }
+    keeper.port.postMessage({ pageId: state.id, edits });
+    keeper.held = edits.length > 0;
+  } catch { keeper.port = null; keeper.held = false; }
+}
+// Typing anywhere in the Page updates what the service worker holds; leaving a field does too,
+// since that is when a title is written, or put back with Escape.
+document.addEventListener('input', () => holdEdits());
+document.addEventListener('focusout', () => queueMicrotask(holdEdits));
+// Hidden (another tab, the window minimised): what waits is saved now.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.mode === 'ready') Rich.flushSaves(ctx); });
+// Going away: a last look, so the held copy is exactly what is on screen.
+window.addEventListener('pagehide', () => { if (state.mode === 'ready') holdEdits(); });
 
 // Leaving a line on a mouse press can adopt the stored copy and redraw the page between the
 // press and the release, which would replace the button being clicked and lose the click.
@@ -495,7 +551,7 @@ function titleRow(doc) {
       // still applies) and the write syncs the row to the typed title. A title that changes
       // nothing (a length clamp back to the stored title) writes nothing, so the rename stays
       // pending and is applied when editing ends: page and row end up with one title.
-      const saved = commit(current => Model.setTitle(current, text), { focus: 'title' });
+      const saved = commit(current => Model.setTitle(current, text), { focus: 'title', wire: { op: 'title', text } });
       if (saved && state.railRename !== null) { state.railTitle = state.railRename; state.railRename = null; }
       if (!saved) title.textContent = state.doc.title;
     },

@@ -159,12 +159,24 @@ function saveNow(ctx, id) {
   if (!node || !liveBlock(ctx, id)) return;
   // Read the screen once: the op runs again later on the stored page and must give the same text.
   const runs = readRuns(node);
-  ctx.commit(doc => Model.setRuns(doc, id, runs), { render: false });
+  // wire describes the change as plain data, so a Page that closes before the write lands can
+  // hand it to the service worker (page.js, BLD-100).
+  ctx.commit(doc => Model.setRuns(doc, id, runs), { render: false, wire: { op: 'runs', block: id, runs } });
 }
 // Saves every line still waiting on its timer. A redraw calls this first, so what was typed in
 // the last moment is in the page before the page is drawn again.
 export function flushSaves(ctx) {
   for (const id of [...timers.keys()]) saveNow(ctx, id);
+}
+// The lines still waiting on their timer, read from the screen now, as plain data. page.js hands
+// them to the service worker as they are typed, so a Page that closes keeps them (BLD-100).
+export function pendingEdits() {
+  const out = [];
+  for (const id of timers.keys()) {
+    const node = lineOf(id);
+    if (node) out.push({ op: 'runs', block: id, runs: readRuns(node) });
+  }
+  return out;
 }
 function saveSoon(ctx, id) {
   ctx.setEditing(true);
@@ -502,28 +514,72 @@ function markdownFromHtml(html) {
   return lines.join('\n');
 }
 
-function insertPastedBlocks(ctx, line, id, blocks) {
+// What a paste could not keep is said out loud, never cut silently (BLD-101).
+const count = n => n.toLocaleString('en-US');
+function pastedShort(kept, total) {
+  toast(`Pasted the first ${count(kept)} of ${count(total)} lines. A Page holds up to ${count(Model.LIMITS.blocks)} blocks, so the rest was left out.`, null, { ms: 15000 });
+}
+
+// Plain text too long for one line becomes paragraphs (split at blank lines, and long ones at
+// line ends), so all of it is kept; starts[i] is the line block i begins on.
+function plainBlocks(text) {
+  const lines = text.split('\n');
+  const blocks = [];
+  const starts = [];
+  let para = [];
+  let from = 0;
+  const flush = () => {
+    if (!para.length) return;
+    let at = from;
+    for (const chunk of Md.paragraphChunks(para)) {
+      blocks.push({ id: Model.makeId('block'), kind: 'para', runs: [{ text: chunk }] });
+      starts.push(at);
+      at += chunk.split('\n').length;
+    }
+    para = [];
+  };
+  lines.forEach((line, index) => {
+    if (!line.trim()) { flush(); return; }
+    if (!para.length) from = index;
+    para.push(line);
+  });
+  flush();
+  let total = lines.length;
+  while (total > 0 && !lines[total - 1].trim()) total -= 1;
+  return { blocks, starts, total };
+}
+// Puts pasted blocks below the line (in place of it when it is empty). A Page holds
+// Model.LIMITS.blocks blocks: what does not fit is left out and the toast says how much was kept.
+// source: { starts, total, cut } from the parser, to count kept lines. Returns true when the paste
+// was handled (a full Page that takes nothing is handled too: it says so).
+function insertPastedBlocks(ctx, line, id, blocks, source = {}) {
   if (!blocks.length) return false;
   const runs = readRuns(line);
-  const last = blocks[blocks.length - 1].id;
+  const empty = !runs.length;
+  const room = Model.LIMITS.blocks - (ctx.doc()?.blocks.length || 0) + (empty ? 1 : 0);
+  const total = source.total || 0;
+  if (room <= 0) {
+    toast(`This Page is full: it holds up to ${count(Model.LIMITS.blocks)} blocks, so nothing was pasted. Start a new Page for the rest.`, null, { ms: 15000 });
+    return true;
+  }
+  const kept = blocks.slice(0, room);
+  const last = kept[kept.length - 1].id;
   const done = ctx.commit(doc => {
     let next = Model.setRuns(doc, id, runs);
     let index = next.blocks.findIndex(entry => entry.id === id);
     if (index < 0) return doc;
-    const empty = !runs.length;
     if (empty) {
       next = Model.removeBlock(next, id);
       if (index > next.blocks.length) index = next.blocks.length;
     } else index += 1;
-    for (const block of blocks) {
-      next = Model.insertBlock(next, block, index);
-      index += 1;
-    }
-    return next;
+    return Model.insertBlocks(next, kept, index);
   }, { focus: `rt:${last}` });
   if (done) {
     focusLine(last, Infinity);
-    announce('Pasted');
+    if (kept.length < blocks.length && total) pastedShort(source.starts?.[kept.length] ?? Math.round(total * kept.length / blocks.length), total);
+    else if (source.cut) pastedShort(source.cut.line, source.cut.lines);
+    else if (source.clipped) toast(`Pasted, but part of it was too long to keep whole (a table past ${count(Model.LIMITS.rows)} rows, or a very long line) and was shortened.`, null, { ms: 15000 });
+    else announce('Pasted');
   }
   return done;
 }
@@ -556,15 +612,28 @@ function onPaste(event, line, id, ctx) {
     if (Md.looksLikeMarkdown(fromHtml)) markdown = fromHtml;
   }
   if (markdown) {
-    const blocks = Md.fromMarkdown(markdown, { keepFirstHeading: true }).blocks;
-    if (insertPastedBlocks(ctx, line, id, blocks)) return;
+    const parsed = Md.fromMarkdown(markdown, { keepFirstHeading: true });
+    const lines = markdown.split('\n');
+    let total = lines.length;
+    while (total > 0 && !lines[total - 1].trim()) total -= 1;
+    if (insertPastedBlocks(ctx, line, id, parsed.blocks, { starts: parsed.starts, total, cut: parsed.cut, clipped: parsed.clipped })) return;
   }
   // Single-line text, and multi-line text with no Markdown shape, paste exactly where the caret is.
   if (!text) return;
   const at = caretOffsets(line) || { start: 0, end: 0 };
   const runs = readRuns(line);
-  redrawLine(line, Model.normalizeRuns([...Model.sliceRuns(runs, 0, at.start), { text }, ...Model.sliceRuns(runs, at.end)]), at.start + text.length);
+  const after = Model.runsText(runs).length - (at.end - at.start) + text.length;
+  // More than one line holds: paragraphs below instead, so nothing is cut (BLD-101).
+  if (after > Model.LIMITS.note && text.includes('\n')) {
+    const plain = plainBlocks(text);
+    if (insertPastedBlocks(ctx, line, id, plain.blocks, plain)) return;
+  }
+  const next = Model.normalizeRuns([...Model.sliceRuns(runs, 0, at.start), { text }, ...Model.sliceRuns(runs, at.end)]);
+  redrawLine(line, next, Math.min(at.start + text.length, Model.runsText(next).length));
   saveSoon(ctx, id);
+  if (after > Model.LIMITS.note) {
+    toast(`Pasted ${count(Math.max(0, text.length - (after - Model.LIMITS.note)))} of ${count(text.length)} characters. One line holds up to ${count(Model.LIMITS.note)}, so the rest was left out.`, null, { ms: 15000 });
+  }
 }
 
 // ---- Turning a line into another block ---------------------------------------------------

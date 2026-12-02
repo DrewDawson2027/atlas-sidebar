@@ -217,8 +217,9 @@ test('page.js commit queues the write before it redraws the page', async () => {
   const file = process.env.ATLAS_PAGE_JS || new URL('../extension/pages/page.js', import.meta.url);
   const source = await readFile(file, 'utf8');
   const body = source.slice(source.indexOf('function commit('), source.indexOf('function enqueue('));
-  assert.ok(body.includes('enqueue(op)') && body.includes('renderPage('), 'commit() should queue and redraw');
-  assert.ok(body.indexOf('enqueue(op)') < body.indexOf('renderPage('), 'enqueue(op) must come before renderPage()');
+  // enqueue(op, wire): the wire (BLD-100) is the same change as plain data; the order is what matters.
+  assert.ok(body.includes('enqueue(op') && body.includes('renderPage('), 'commit() should queue and redraw');
+  assert.ok(body.indexOf('enqueue(op') < body.indexOf('renderPage('), 'enqueue(op) must come before renderPage()');
 });
 
 // Review fix: Enter at the very start of a line with text puts an empty line above it, so a

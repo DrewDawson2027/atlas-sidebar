@@ -40,3 +40,4 @@ label.btn { cursor: pointer; }
 .result-row a { color: var(--ui-text); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
 .result-row a:hover { text-decoration: underline; }
 .result-row .why { color: var(--ui-muted); overflow-wrap: anywhere; }
+.result-row .why.short { margin-left: auto; text-align: right; font-size: 12px; line-height: 16px; color: var(--ui-danger, #b42318); }

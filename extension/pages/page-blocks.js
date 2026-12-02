@@ -109,7 +109,7 @@ export function renderText(block, ctx) {
   const save = () => {
     clearTimeout(timer);
     if (!blockIn(ctx, block.id)) return;
-    ctx.commit(doc => Model.setText(doc, block.id, area.value), { render: false });
+    ctx.commit(doc => Model.setText(doc, block.id, area.value), { render: false, wire: { op: 'text', block: block.id, text: area.value } });
   };
   area.addEventListener('input', () => { ctx.setEditing(true); clearTimeout(timer); timer = setTimeout(save, 400); });
   area.addEventListener('blur', () => { save(); ctx.setEditing(false); });

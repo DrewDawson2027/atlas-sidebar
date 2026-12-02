@@ -202,5 +202,21 @@ test('garbage and huge input never throw and are clamped to the page limits', ()
   assert.doesNotThrow(() => Md.fromMarkdown('\u0000**unclosed\n```\nunclosed fence'));
   const huge = Md.fromMarkdown(`# ${'x'.repeat(300)}\n\n${Array.from({ length: 700 }, (_, index) => `- item ${index}`).join('\n')}`);
   assert.ok(huge.title.length <= 64);
-  assert.ok(huge.blocks.length <= 500);
+  // BLD-101: the limit is 5,000 blocks now, so 700 items all come in, and nothing is cut.
+  assert.equal(huge.blocks.length, 700);
+  assert.equal(huge.cut, null);
+  // Past the limit the list is clamped, and the parser says where it stopped instead of cutting silently.
+  const over = Md.fromMarkdown(Array.from({ length: 5200 }, (_, index) => `- item ${index}`).join('\n'));
+  assert.equal(over.blocks.length, 5000);
+  assert.deepEqual(over.cut, { line: 5000, lines: 5200 });
+  assert.equal(over.starts[4999], 4999);
+});
+
+test('a paragraph longer than one line holds is split into several, not cut (BLD-101)', () => {
+  const long = Array.from({ length: 3000 }, (_, index) => `Line ${index} of a long pasted transcript`).join('\n');
+  const parsed = Md.fromMarkdown(long, { keepFirstHeading: true });
+  assert.ok(parsed.blocks.length > 1);
+  assert.equal(parsed.blocks.map(block => block.runs.map(run => run.text).join('')).join('\n'), long);
+  assert.equal(parsed.cut, null);
+  assert.equal(parsed.clipped, false);
 });
