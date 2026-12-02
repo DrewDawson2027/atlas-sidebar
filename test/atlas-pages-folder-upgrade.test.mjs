@@ -102,7 +102,8 @@ test('front matter added outside Atlas to an Atlas file survives the next Atlas 
 test('outside edits to a file a Page let go of do not pile up new Pages', async () => {
   const storage = createFakeChrome().storage.local;
   const dir = memoryDir();
-  put(dir, 'Meeting.md', '---\ntags: [x]\n---\n# Meeting\n\nfirst line\n');
+  // A nested list is what Atlas cannot carry here (front matter alone it can, since BLD-108).
+  put(dir, 'Meeting.md', '---\ntags: [x]\n---\n# Meeting\n\nfirst line\n\n- a\n  - nested\n');
   for (let round = 1; round <= 3; round += 1) {
     await Folder.scanFolder(dir, storage);
     for (const page of await pages(storage)) {
@@ -115,4 +116,54 @@ test('outside edits to a file a Page let go of do not pile up new Pages', async 
   assert.equal((await pages(storage)).length, 1);
   assert.equal(mdFiles(dir).length, 2);
   assert.match(await read(dir, 'Meeting.md'), /outside 3/);
+});
+
+// BLD-108: 0.4.1 read front matter into the Page body (a divider, a "tags:" line, the title again).
+// Now that a front-matter file carries whole, that Page must still never be written over it.
+test('a 0.4.1 Page read from a front-matter file is never written over that file', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  const fileText = '---\ntags: [x]\n---\n# Meeting\n\nfirst line\n';
+  const doc = Model.normalizeDoc({
+    schema: 2, id: 'p', rev: 3, title: 'Meeting', emoji: '', blocks: [
+      { id: 'd1', kind: 'divider' }, { id: 't', kind: 'para', runs: [{ text: 'tags: [x]' }] }, { id: 'd2', kind: 'divider' },
+      { id: 'h', kind: 'heading', level: 1, runs: [{ text: 'Meeting' }] }, { id: 'b1', kind: 'para', runs: [{ text: 'first line' }] }
+    ]
+  });
+  doc.updatedAt = 5000;
+  await storage.set({ [Store.keyOf('p')]: doc });
+  put(dir, 'Meeting.md', fileText);
+  await storage.set({ [Folder.FILES_KEY]: { p: 'Meeting.md' }, [Folder.SEEN_KEY]: { p: { lastModified: dir.entries.get('Meeting.md').lastModified, size: bytes(fileText), time: 5000 } } });
+  assert.equal((await Folder.scanFolder(dir, storage)).updated, 0);
+  assert.deepEqual((await Store.read(storage, 'p')).blocks, doc.blocks, 'the upgrade scan leaves the Page as it was');
+  await addLine(storage, 'p', 'atlas edit');
+  await Folder.writePage(dir, storage, await Store.read(storage, 'p'));
+  assert.equal(await read(dir, 'Meeting.md'), fileText, 'the front matter is never rewritten as Page text');
+  assert.equal(mdFiles(dir).length, 2, 'the Page got a file of its own');
+});
+
+// BLD-108 decision: a file a Page let go of stays the user's even once Atlas could carry it whole.
+// Its Page has changed since (that edit is why it let go), so taking the file back means a
+// both-sides edit, which would only ever bring it in as yet another copy.
+test('a let-go file edited outside so Atlas could carry it whole still stays in the file only', async () => {
+  const storage = createFakeChrome().storage.local;
+  const dir = memoryDir();
+  put(dir, 'Meeting.md', '# Meeting\n\nfirst line\n\n- a\n  - nested\n');
+  await Folder.scanFolder(dir, storage);
+  const [page] = await pages(storage);
+  await addLine(storage, page.id, 'atlas edit');
+  const own = await Folder.writePage(dir, storage, await Store.read(storage, page.id));
+  assert.notEqual(own, 'Meeting.md');
+  const ownText = await read(dir, own);
+  const outside = '# Meeting\n\nfirst line\n\nrewritten outside\n';
+  assert.equal(Folder.carriesWhole(outside, 'Meeting.md'), true);
+  put(dir, 'Meeting.md', outside);
+  const result = await Folder.scanFolder(dir, storage);
+  assert.equal(result.added + result.updated + result.conflicts, 0);
+  assert.equal((await pages(storage)).length, 1);
+  assert.doesNotMatch(JSON.stringify(await Store.read(storage, page.id)), /rewritten outside/);
+  await addLine(storage, page.id, 'atlas again');
+  assert.equal(await Folder.writePage(dir, storage, await Store.read(storage, page.id)), own);
+  assert.equal(await read(dir, 'Meeting.md'), outside, 'the user file is never written');
+  assert.notEqual(await read(dir, own), ownText, 'Atlas edits keep going to the Page\'s own file');
 });

@@ -26,7 +26,34 @@ export const BLOCK_GLYPH = Object.freeze({
 });
 export const COVERS = Object.freeze(['gray', 'blue', 'green', 'yellow', 'pink', 'purple']);
 export const MARKS = Object.freeze(['b', 'i', 'u', 's', 'code', 'hl']);
-export const LIMITS = Object.freeze({ title: 64, name: 60, cell: 500, note: 20000, rows: 500, columns: 30, blocks: 5000, options: 20, views: 12, items: 200, image: 3_000_000, caption: 300 });
+export const LIMITS = Object.freeze({ title: 64, name: 60, cell: 500, note: 20000, rows: 500, columns: 30, blocks: 5000, options: 20, views: 12, items: 200, image: 3_000_000, caption: 300, frontMatter: 20000 });
+
+// YAML front matter at the very top of a Markdown file, as Obsidian writes its properties (BLD-108):
+// a "---" first line, up to the next "---" or "..." line, with any blank lines after it. Resolves
+// with its length in characters, or 0 when the text does not start with whole front matter. Takes
+// text with plain "\n" line ends.
+const FENCE_OPEN = /^---[ \t]*$/;
+const FENCE_CLOSE = /^(?:---|\.\.\.)[ \t]*$/;
+export function frontMatterLength(text) {
+  const source = String(text || '');
+  let end = source.indexOf('\n');
+  if (end < 0 || !FENCE_OPEN.test(source.slice(0, end))) return 0;
+  for (let at = end + 1; at < source.length; at = end + 1) {
+    end = source.indexOf('\n', at);
+    if (end < 0) return 0;
+    if (!FENCE_CLOSE.test(source.slice(at, end))) continue;
+    // The blank lines after the closing line belong to it, so the title line follows as it did.
+    for (let next = end + 1; ; next = end + 1) {
+      end = source.indexOf('\n', next);
+      if (end < 0 || !/^[ \t]*$/.test(source.slice(next, end))) return next;
+    }
+  }
+  return 0;
+}
+// A Page keeps front matter only whole: exactly one front matter block, "\n" line ends, within
+// the limit. Anything else is dropped whole, never cut, since a cut one would write broken YAML.
+const frontMatterOf = value => (typeof value === 'string' && value.length <= LIMITS.frontMatter
+  && !value.includes('\r') && frontMatterLength(value) === value.length ? value : '');
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const CONTROL = /[\u0000-\u001f\u007f]/g;
@@ -261,6 +288,7 @@ export function normalizeDoc(value) {
   if (!isObject(value) || !READABLE_SCHEMAS.includes(value.schema)) return null;
   const id = cleanText(value.id, 60);
   if (!id) return null;
+  const frontMatter = frontMatterOf(value.frontMatter);
   const used = new Set();
   const blocks = [];
   for (const block of Array.isArray(value.blocks) ? value.blocks : []) {
@@ -272,6 +300,8 @@ export function normalizeDoc(value) {
     title: cleanText(value.title, LIMITS.title) || 'Untitled', emoji: cleanText(value.emoji, 8),
     cover: COVERS.includes(value.cover) ? value.cover : '',
     bannerDismissed: value.bannerDismissed === true, blocks,
+    // The note's front matter from its file, kept as it is and written back above the title.
+    ...(frontMatter ? { frontMatter } : {}),
     ...(timestamp(value.createdAt) ? { createdAt: timestamp(value.createdAt) } : {}),
     ...(timestamp(value.updatedAt) || timestamp(value.createdAt)
       ? { updatedAt: timestamp(value.updatedAt) || timestamp(value.createdAt) } : {})

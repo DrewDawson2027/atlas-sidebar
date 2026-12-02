@@ -220,3 +220,47 @@ test('a paragraph longer than one line holds is split into several, not cut (BLD
   assert.equal(parsed.cut, null);
   assert.equal(parsed.clipped, false);
 });
+
+// BLD-108: YAML front matter (Obsidian's properties) is kept on the Page as it is, out of the
+// Page body, and written back at the top of the file, so a note with properties stays two-way.
+test('front matter stays out of the Page body and is written back verbatim (BLD-108)', async () => {
+  const Model = await import('../extension/pages/pages-model.js');
+  const asPage = parsed => Model.normalizeDoc({ schema: 2, id: 'p1', rev: 0, title: parsed.title, emoji: parsed.emoji, blocks: parsed.blocks, frontMatter: parsed.frontMatter });
+  const files = [
+    '---\ntags: [work, sync]\naliases: [weekly]\n---\n# Weekly sync\n\nfirst line\n',
+    '---\ntitle: "x: y"\n...\n\n# Spaced out\n\n- a\n- b\n',
+    '---   \n---\n# Empty properties\n\nbody\n'
+  ];
+  for (const text of files) {
+    const parsed = Md.fromMarkdown(text, { title: 'fallback', frontMatter: true });
+    assert.equal(parsed.title, text.match(/^# (.+)$/m)[1], 'the title is the heading after the front matter, not the file name');
+    assert.ok(!parsed.blocks.some(block => block.kind === 'divider' || /tags|title:|aliases/.test(JSON.stringify(block))), 'no divider or property line in the body');
+    assert.ok(!parsed.blocks.some(block => block.kind === 'heading'), 'no duplicate title heading');
+    assert.equal(parsed.frontMatter, text.slice(0, text.indexOf('#')));
+    assert.equal(Md.toMarkdown(asPage(parsed)), text, 'written back byte for byte');
+  }
+  // CRLF front matter is kept with plain line ends; the file's own line ends are the writer's job.
+  assert.equal(Md.fromMarkdown('---\r\na: 1\r\n---\r\n# T\r\n', { frontMatter: true }).frontMatter, '---\na: 1\n---\n');
+  // A byte order mark before the front matter or the title does not hide either.
+  assert.equal(Md.fromMarkdown('\uFEFF---\na: 1\n---\n# T\n', { frontMatter: true }).frontMatter, '---\na: 1\n---\n');
+  assert.equal(Md.fromMarkdown('\uFEFF# Title\n\nbody\n').title, 'Title');
+  // No closing line: not front matter. Pasting into a Page never takes it out of the pasted text.
+  assert.equal(Md.fromMarkdown('---\nnot closed\n# T\n', { frontMatter: true }).frontMatter, '');
+  const pasted = Md.fromMarkdown('---\na: 1\n---\nafter', { keepFirstHeading: true, frontMatter: true });
+  assert.equal(pasted.frontMatter, '');
+  assert.ok(pasted.blocks.length >= 2, 'pasted lines stay in the pasted blocks');
+  // Front matter past the size cap is not taken out at all (never cut): it reads as before.
+  const huge = `---\n${'k: v\n'.repeat(Model.LIMITS.frontMatter / 4)}---\n# Big\n`;
+  assert.equal(Md.fromMarkdown(huge, { frontMatter: true }).frontMatter, '');
+});
+
+test('the Page keeps front matter only when it is whole front matter; Pages without it are unchanged (BLD-108)', async () => {
+  const Model = await import('../extension/pages/pages-model.js');
+  const base = { schema: 2, id: 'p1', rev: 2, title: 'T', emoji: '', blocks: [] };
+  assert.equal(Model.normalizeDoc({ ...base, frontMatter: '---\na: 1\n---\n' }).frontMatter, '---\na: 1\n---\n');
+  assert.ok(!('frontMatter' in Model.normalizeDoc(base)), 'a Page without front matter gets no new field');
+  for (const bad of [42, '', 'tags: x', '---\nnot closed\n', '---\na: 1\n---\n# body\n', '---\r\na: 1\r\n---\r\n', `---\n${'k: v\n'.repeat(Model.LIMITS.frontMatter / 4)}---\n`]) {
+    assert.ok(!('frontMatter' in Model.normalizeDoc({ ...base, frontMatter: bad })), `dropped whole, never cut: ${String(bad).slice(0, 20)}`);
+  }
+  assert.equal(Md.toMarkdown(Model.normalizeDoc(base)), '# T\n', 'a Page without front matter writes exactly as before');
+});

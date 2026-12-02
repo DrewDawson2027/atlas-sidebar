@@ -100,7 +100,8 @@ test('a user file with front matter is left byte for byte when its Page is edite
   await writeFile(seed, 'notes', 'meeting.md', USER_NOTE);
   assert.equal((await scan(seed, 'notes')).added, 1);
   const [id] = Object.keys((await records(seed))[FILES]);
-  const own = `meeting (${id.slice(0, 6)}).md`;
+  // Named after the Page's title, the heading under the front matter (BLD-108).
+  const own = 'Weekly sync.md';
   const errors = [];
   const tab = await browser.newPage();
   tab.on('pageerror', error => errors.push(error.message));
@@ -117,6 +118,41 @@ test('a user file with front matter is left byte for byte when its Page is edite
   assert.deepEqual(await listFiles(seed, 'notes'), [own, 'meeting.md'].sort());
   assert.equal(await readFile(seed, 'notes', 'meeting.md'), USER_NOTE);
   assert.ok(quiet(await scan(seed, 'notes')), 'the left-alone file is not imported again');
+  assert.equal((await pages(seed)).length, 1);
+  assert.deepEqual(errors, []);
+}));
+
+// BLD-108: properties, Windows line ends and a byte order mark all survive an Atlas edit written
+// back in place, on the real File System Access API (whose File.text() drops the mark).
+const readBytes = (tab, folder, name) => tab.evaluate(async (folder, name) => {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
+  return [...new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer())];
+}, folder, name);
+const utf8 = value => [...new TextEncoder().encode(value)];
+
+test('BLD-108: a note with front matter, CRLF line ends and a byte order mark is edited in place and keeps all three', { skip, timeout: 60_000 }, () => withExtension(async ({ browser, base, seed }) => {
+  const note = '\uFEFF---\r\ntags: [work]\r\n---\r\n# Plain note\r\n\r\nsome words\r\n';
+  await useFolder(seed, 'notes');
+  await holdScans(seed);
+  await writeFile(seed, 'notes', 'plain.md', note);
+  assert.deepEqual((await readBytes(seed, 'notes', 'plain.md')).slice(0, 3), [0xef, 0xbb, 0xbf]);
+  assert.equal((await scan(seed, 'notes')).added, 1);
+  const [doc] = await pages(seed);
+  assert.equal(doc.title, 'Plain note');
+  assert.equal(text(doc), 'some words', 'the properties are not in the Page body');
+  assert.equal(doc.frontMatter, '---\ntags: [work]\n---\n');
+  const errors = [];
+  const tab = await browser.newPage();
+  tab.on('pageerror', error => errors.push(error.message));
+  await tab.goto(`${base}?id=${doc.id}`);
+  await tab.waitForSelector('[data-rich]');
+  await (await tab.$$('[data-rich]')).at(-1).click();
+  await tab.keyboard.press('End');
+  await tab.keyboard.type(' typed in Atlas');
+  const want = utf8('\uFEFF---\r\ntags: [work]\r\n---\r\n# Plain note\r\n\r\nsome words typed in Atlas\r\n');
+  assert.ok(await until(async () => JSON.stringify(await readBytes(seed, 'notes', 'plain.md')) === JSON.stringify(want)), 'rewritten in place with its properties, CRLF and byte order mark');
+  assert.deepEqual(await listFiles(seed, 'notes'), ['plain.md'], 'no second file');
+  assert.ok(quiet(await scan(seed, 'notes')), 'what Atlas wrote reads back in step');
   assert.equal((await pages(seed)).length, 1);
   assert.deepEqual(errors, []);
 }));
