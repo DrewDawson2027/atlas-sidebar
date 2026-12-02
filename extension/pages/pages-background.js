@@ -5,12 +5,16 @@
 // send it. A failure answers { ok: false, error: { message, refusal } }.
 //   { type: 'atlas.pages.search', q } -> { ok, hits: [{ pageId, blockId, text }] }
 // The sidebar's search: Pages whose writing holds every word, with the line that does.
-// Port 'atlas.page.keeper': an open Page posts { pageId, edits } whenever something is typed but
-// not stored yet (BLD-100), and an empty list once it is. If the port closes (the Page's tab
+// Port 'atlas.page.keeper': an open Page posts { pageId, edits, snapshot } whenever something is
+// typed or changed but not stored yet (BLD-100, BLD-109), and an empty list once it is. If the port closes (the Page's tab
 // closed, reloaded or moved on, the note panel closed) while edits are held, they are written
 // here. Edits are plain data, { op: 'runs', block, runs }, { op: 'text', block, text } or
 // { op: 'title', text }, applied with the model functions the Page uses, so a copy that the Page
-// stored first changes nothing.
+// stored first changes nothing. snapshot is { base, next }: the page as storage should hold it and
+// as it is on screen, for what edits cannot say (a table cell, a block added, moved or deleted, a
+// tick). It is laid on the stored page block by block (pages-keeper.js), never over a block that
+// was saved elsewhere since. After the write the Page's notes-folder file is written too
+// (pages-mirror.js), since the Page that would have done it is gone.
 //   { type: 'atlas.page.delete', pageId } -> { ok, deleted }
 // The Ask panel's "Undo" on a page card sends it, from the other extension (Ask Atlas), so it
 // arrives on onMessageExternal and only that extension's id is accepted. pageId is the page id
@@ -21,6 +25,8 @@ import * as Rail from '../native-rail/rail-model.js';
 import * as Store from './pages-store.js';
 import * as Images from './pages-images.js';
 import * as Reminders from './pages-reminders.js';
+import * as Keeper from './pages-keeper.js';
+import * as Mirror from './pages-mirror.js';
 
 export const ADD_TAB_TYPE = 'atlas.page.add-tab';
 export const RECALL_TYPE = 'atlas.pages.recall';
@@ -73,14 +79,29 @@ function applyEdit(doc, edit) {
   return doc;
 }
 
+// { base, next } as whole pages, or null when it is not one.
+function readSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const base = Model.normalizeDoc(snapshot.base);
+  const next = Model.normalizeDoc(snapshot.next);
+  return base && next ? { base, next } : null;
+}
+
 export async function saveEdits(api, message) {
   if (!Store.validId(message.pageId) || !Array.isArray(message.edits) || message.edits.length > SAVE_EDITS_LIMIT) {
     throw refusal('Saving needs a page id and a list of edits.');
   }
   const storage = api.storage.local;
   const before = await Store.read(storage, message.pageId);
-  const doc = await Store.mutate(storage, message.pageId, current => message.edits.reduce(applyEdit, current));
+  const snapshot = readSnapshot(message.snapshot);
+  const doc = await Store.mutate(storage, message.pageId, current => {
+    const merged = snapshot ? Keeper.mergeSnapshot(current, snapshot.base, snapshot.next) : current;
+    return message.edits.reduce(applyEdit, merged);
+  });
   if (!doc) return { ok: true, saved: false };
+  // The Page that would have written the notes-folder file is gone. A file that is already
+  // current is left alone, so this is safe when the Page stored its own copy first.
+  await Mirror.mirrorSaved(storage, doc).catch(() => {});
   // The Page syncs its row's title after each write; it is gone, so that is done here.
   if (before && (before.title !== doc.title)) {
     await Store.syncRailItem(storage, Store.pageUrl(api.runtime, doc.id), { title: doc.title, emoji: doc.emoji || undefined }).catch(() => {});
@@ -207,7 +228,7 @@ export function initPagesBackground(api = globalThis.chrome) {
     if (!trustedSender(api, port.sender)) { port.disconnect(); return; }
     let held = null;
     port.onMessage.addListener(message => {
-      held = message && Store.validId(message.pageId) && Array.isArray(message.edits) && message.edits.length ? message : null;
+      held = message && Store.validId(message.pageId) && Array.isArray(message.edits) && (message.edits.length || message.snapshot) ? message : null;
     });
     port.onDisconnect.addListener(() => {
       if (held) void saveEdits(api, held).catch(() => {});
